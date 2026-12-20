@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "coevodagger"
+version = "0.1.0"
+description = "CoEvoDAgger: A Self-Improving Agentic DAgger Framework for Robot Manipulation."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "licenses/*.txt"]
+requires-python = ">=3.11"
+authors = [{ name = "The CoEvoDAgger Authors" }]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = ["numpy>=1.26,<3", "Pillow>=10"]
+
+[project.urls]
+Paper = "https://arxiv.org/abs/2612.13474"
+
+[project.optional-dependencies]
+sim = ["mujoco>=3.2,<4"]
+student = ["websockets>=14,<16", "msgpack>=1,<2", "openpi-client==0.1.2"]
+callhead = ["torch>=2.1"]
+dev = ["pytest>=8,<10", "ruff>=0.9"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = ["sim: real MuJoCo physics, no robot hardware", "render: requires an OpenGL rendering context", "integration: requires owned local worker processes and loopback networking"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]

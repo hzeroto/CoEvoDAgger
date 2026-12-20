@@ -1,0 +1,8 @@
+# Core training dependencies for the separate RoboCasa OpenPI environment.
+# Install the OpenPI fork and GPU runtime as described in README.md.
+numpy==2.2.5
+jax==0.5.3
+jaxlib==0.5.3
+flax==0.10.2
+optax>=0.2.4
+orbax-checkpoint==0.11.13

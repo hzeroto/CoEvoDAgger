@@ -1,0 +1,11 @@
+CoEvoDAgger
+Copyright 2026 The CoEvoDAgger Authors.
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository includes modified portions of third-party open-source projects,
+whose original licenses and attribution notices are preserved in licenses/:
+
+1. NVlabs/ASPIRE (Apache License 2.0)
+   See licenses/ASPIRE-Apache-2.0.txt and licenses/ASPIRE-NOTICE.txt.
+   Modified portions appear in src/autorescue/core/program_worker.py.

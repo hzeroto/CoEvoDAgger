@@ -1,0 +1,23 @@
+CoEvoDAgger includes modified portions of NVlabs/ASPIRE's restricted program
+validator and public Python builtins/import pattern in program_worker.py.
+Upstream: https://github.com/NVlabs/ASPIRE
+Commit: fa00f0ef2bc1d91d594b9aa502c22133c9f538f7
+Source: src/cap_harness/runtime.py
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+License: Apache License 2.0; see ASPIRE-Apache-2.0.txt.
+
+Changes: independent process, JSON RPC to existing CoEvoDAgger robot adapters,
+bounded computation/output, narrower public attribute operations, versioned
+programs and per-branch execution provenance. No upstream robotics providers,
+controllers, benchmark outcomes or student learning results are imported.
+
+Original upstream NOTICE:
+
+ASPIRE
+
+Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+
+This product includes software developed by NVIDIA Corporation and the ASPIRE
+contributors. Third-party components are Git submodules under third_party/ and
+are fetched under their own licences; see configs/dependency-lock.json for the
+pinned sources.

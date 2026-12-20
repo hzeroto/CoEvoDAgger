@@ -1,0 +1,654 @@
+{
+  "schema_version": 1,
+  "model_run": "weights/v18-grid-small",
+  "theta": {
+    "GRASP": 0.95,
+    "LIFT": 0.95,
+    "PLACE": 0.95,
+    "PULL": 0.95,
+    "ROTATE": 0.95,
+    "PRESS": 0.95,
+    "SWING": 0.95
+  },
+  "n": 1,
+  "rules": {
+    "enabled": [
+      "R-drop",
+      "R-placemiss",
+      "R-release-far",
+      "R-fall",
+      "R-release-v2"
+    ],
+    "fastdrop": {
+      "held_version": "v5",
+      "held_steps": 3,
+      "release_steps": 1,
+      "release_distance": 0.03,
+      "fall_speed": 0.2,
+      "fall_distance": 0.03,
+      "move_distance": 0.02
+    },
+    "fastdrop_v2": {
+      "tasks": {
+        "cbl": {
+          "held_version": "v5",
+          "held_steps": 5,
+          "move_distance": 0,
+          "release_steps": 3,
+          "distance": -1,
+          "guard": "offsource",
+          "threshold": 0
+        },
+        "prepcoffee": {
+          "held_version": "v5",
+          "held_steps": 5,
+          "move_distance": 0,
+          "release_steps": 3,
+          "distance": 0,
+          "guard": "any",
+          "threshold": null
+        },
+        "sbs": {
+          "held_version": "v5",
+          "held_steps": 5,
+          "move_distance": 0.02,
+          "release_steps": 3,
+          "distance": 0,
+          "guard": "tilt",
+          "threshold": 0.8
+        }
+      }
+    },
+    "params": {
+      "held_steps": 5,
+      "drop_steps": 3,
+      "release_steps": 10,
+      "approach_steps": 64,
+      "approach_distance": 0.06,
+      "approach_decrease": 0.02,
+      "stall_steps": 96,
+      "stall_epsilon": 0.0,
+      "press_distance": 0.04,
+      "press_steps": 32
+    }
+  },
+  "tables": {
+    "cbl": {
+      "budget_B": {
+        "0:GRASP": 544,
+        "0:LIFT": 352,
+        "0:PLACE": null
+      },
+      "reserve_R": {
+        "0:GRASP": 193,
+        "0:LIFT": 147,
+        "0:PLACE": 0
+      },
+      "A7_duration_success": {
+        "0:GRASP": {
+          "median": 210.0,
+          "p10": 147.0,
+          "p95": 354.6,
+          "n": 269,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "0:LIFT": {
+          "median": 53.0,
+          "p10": 35.0,
+          "p95": 226.5999999999999,
+          "n": 269,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "0:PLACE": {
+          "median": 218.0,
+          "p10": 156.0,
+          "p95": 417.19999999999993,
+          "n": 269,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        }
+      },
+      "task": "CloseBlenderLid",
+      "H": 900,
+      "source": "trace/cbl/summary.json",
+      "source_sha256": "35c858e5bef54fe99c9820313cddd6e0345bc201a61d39545bc8d8c6401dd643"
+    },
+    "tom": {
+      "budget_B": {
+        "0:PRESS": null
+      },
+      "reserve_R": {
+        "0:PRESS": 0
+      },
+      "A7_duration_success": {
+        "0:PRESS": {
+          "median": 221.0,
+          "p10": 136.4,
+          "p95": 400.4,
+          "n": 267,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        }
+      },
+      "task": "TurnOnMicrowave",
+      "H": 450,
+      "source": "trace/tom/summary.json",
+      "source_sha256": "03b81df7bed2d4304a29de79beb7397e04648bd56c36d98d44311a010c23b98b"
+    },
+    "oc": {
+      "budget_B": {
+        "0:GRASP": 544,
+        "0:SWING": null
+      },
+      "reserve_R": {
+        "0:GRASP": 92,
+        "0:SWING": 0
+      },
+      "A7_duration_success": {
+        "0:GRASP": {
+          "median": 132.5,
+          "p10": 89.0,
+          "p95": 359.75,
+          "n": 666,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 183
+        },
+        "0:SWING": {
+          "median": 152.5,
+          "p10": 98.5,
+          "p95": 545.25,
+          "n": 666,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        }
+      },
+      "task": "OpenCabinet",
+      "H": 1050,
+      "source": "trace/oc/summary.json",
+      "source_sha256": "f28853cec224fc81fcd6a64d34a3aa013606f2d294e235e28409a2101863f6b2"
+    },
+    "heatmug": {
+      "budget_B": {
+        "0:GRASP": 592,
+        "0:LIFT": 160,
+        "0:PLACE": 1456,
+        "1:GRASP": 736,
+        "1:SWING": null
+      },
+      "reserve_R": {
+        "0:GRASP": 1083,
+        "0:LIFT": 1041,
+        "0:PLACE": 436,
+        "1:GRASP": 118,
+        "1:SWING": 0
+      },
+      "A7_duration_success": {
+        "0:GRASP": {
+          "median": 252.5,
+          "p10": 182.0,
+          "p95": 394.29999999999995,
+          "n": 338,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "0:LIFT": {
+          "median": 49.0,
+          "p10": 33.0,
+          "p95": 106.59999999999991,
+          "n": 338,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "0:PLACE": {
+          "median": 713.5,
+          "p10": 533.7,
+          "p95": 965.7499999999999,
+          "n": 338,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "1:GRASP": {
+          "median": 361.0,
+          "p10": 276.0,
+          "p95": 481.15,
+          "n": 338,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "1:SWING": {
+          "median": 157.5,
+          "p10": 127.0,
+          "p95": 288.15,
+          "n": 338,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        }
+      },
+      "task": "HeatMug",
+      "H": 1800,
+      "source": "trace/heatmug/summary.json",
+      "source_sha256": "d52bcba116009bc7d1e5a7a0a8ae395f05bbcaa20469fd2edbf02319cc4a4429"
+    },
+    "prepcoffee": {
+      "budget_B": {
+        "0:GRASP": 672,
+        "0:LIFT": 352,
+        "0:PLACE": 720,
+        "1:PRESS": null
+      },
+      "reserve_R": {
+        "0:GRASP": 742,
+        "0:LIFT": 563,
+        "0:PLACE": 279,
+        "1:PRESS": 0
+      },
+      "A7_duration_success": {
+        "0:GRASP": {
+          "median": 301.0,
+          "p10": 226.8,
+          "p95": 442.59999999999997,
+          "n": 60,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "0:LIFT": {
+          "median": 135.0,
+          "p10": 82.8,
+          "p95": 225.39999999999998,
+          "n": 60,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "0:PLACE": {
+          "median": 324.5,
+          "p10": 238.4,
+          "p95": 475.04999999999995,
+          "n": 60,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "1:PRESS": {
+          "median": 626.5,
+          "p10": 278.7,
+          "p95": 1015.5,
+          "n": 60,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        }
+      },
+      "task": "PrepareCoffee",
+      "H": 1800,
+      "source": "trace/prepcoffee/summary.json",
+      "source_sha256": "423ed3373766d30693ef15fc133fdd3e79acff7b4136d6866191e6dbd488a9eb"
+    },
+    "snack": {
+      "budget_B": {
+        "0:GRASP": 1648,
+        "0:LIFT": 128,
+        "0:PLACE": 640,
+        "1:GRASP": 512,
+        "1:PULL": null
+      },
+      "reserve_R": {
+        "0:GRASP": 426,
+        "0:LIFT": 392,
+        "0:PLACE": 230,
+        "1:GRASP": 28,
+        "1:PULL": 0
+      },
+      "A7_duration_success": {
+        "0:GRASP": {
+          "median": 553.0,
+          "p10": 383.3,
+          "p95": 1096.2999999999997,
+          "n": 402,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "0:LIFT": {
+          "median": 38.0,
+          "p10": 23.0,
+          "p95": 74.74999999999994,
+          "n": 402,
+          "reference_met": false,
+          "n_negative_v5_prev_done": 0
+        },
+        "0:PLACE": {
+          "median": 208.0,
+          "p10": 148.1,
+          "p95": 422.69999999999993,
+          "n": 402,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "1:GRASP": {
+          "median": 240.5,
+          "p10": 183.0,
+          "p95": 333.84999999999997,
+          "n": 402,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "1:PULL": {
+          "median": 58.0,
+          "p10": 37.0,
+          "p95": 157.95,
+          "n": 402,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        }
+      },
+      "task": "SnackSorting",
+      "H": 1950,
+      "source": "trace/snack/summary.json",
+      "source_sha256": "046233647b9a7027ca3e2a61a8ef033ab3a044de36048eaec6573fc04f78748b"
+    },
+    "sbs": {
+      "budget_B": {
+        "0:GRASP": 1040,
+        "0:LIFT": 224,
+        "0:PLACE": null
+      },
+      "reserve_R": {
+        "0:GRASP": 219,
+        "0:LIFT": 178,
+        "0:PLACE": 0
+      },
+      "A7_duration_success": {
+        "0:GRASP": {
+          "median": 216.0,
+          "p10": 25.0,
+          "p95": 688.9499999999999,
+          "n": 962,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 226
+        },
+        "0:LIFT": {
+          "median": 42.0,
+          "p10": 27.0,
+          "p95": 141.5499999999994,
+          "n": 962,
+          "reference_met": false,
+          "n_negative_v5_prev_done": 225
+        },
+        "0:PLACE": {
+          "median": 246.0,
+          "p10": 147.0,
+          "p95": 837.0,
+          "n": 961,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        }
+      },
+      "task": "StackBowlsInSink",
+      "H": 1350,
+      "source": "trace/sbs/summary.json",
+      "source_sha256": "202e0f11a62cb818794cdf2d7346c6ab5b2149f232de462ad65081bbad9b5aba"
+    },
+    "adjheat": {
+      "budget_B": {
+        "0:GRASP": 1296,
+        "0:LIFT": 240,
+        "0:PLACE": 560,
+        "1:GRASP": 1360,
+        "1:ROTATE": null
+      },
+      "reserve_R": {
+        "0:GRASP": 489,
+        "0:LIFT": 458,
+        "0:PLACE": 293,
+        "1:GRASP": 12,
+        "1:ROTATE": 0
+      },
+      "A7_duration_success": {
+        "0:GRASP": {
+          "median": 311.0,
+          "p10": 71.0,
+          "p95": 857.6999999999995,
+          "n": 312,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 71
+        },
+        "0:LIFT": {
+          "median": 43.0,
+          "p10": 29.0,
+          "p95": 157.54999999999978,
+          "n": 312,
+          "reference_met": false,
+          "n_negative_v5_prev_done": 71
+        },
+        "0:PLACE": {
+          "median": 159.0,
+          "p10": 86.1,
+          "p95": 363.0499999999999,
+          "n": 312,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 70
+        },
+        "1:GRASP": {
+          "median": 337.5,
+          "p10": 199.0,
+          "p95": 904.25,
+          "n": 156,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "1:ROTATE": {
+          "median": 57.0,
+          "p10": 25.0,
+          "p95": 332.0499999999996,
+          "n": 154,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        }
+      },
+      "task": "AdjustHeat",
+      "H": 2250,
+      "source": "trace/adjheat/summary.json",
+      "source_sha256": "ef815741b1469b928d2e6f7417ac77b83fb049dbf6bb6284f948ad14e9bb15e2"
+    },
+    "restock": {
+      "budget_B": {
+        "0:GRASP": 608,
+        "0:SWING": 912,
+        "1:GRASP": 2656,
+        "1:LIFT": 112,
+        "1:PLACE": 864,
+        "2:GRASP": 1120,
+        "2:SWING": null
+      },
+      "reserve_R": {
+        "0:GRASP": 2114,
+        "0:SWING": 1739,
+        "1:GRASP": 850,
+        "1:LIFT": 818,
+        "1:PLACE": 460,
+        "2:GRASP": 0,
+        "2:SWING": 0
+      },
+      "A7_duration_success": {
+        "0:GRASP": {
+          "median": 252.0,
+          "p10": 185.0,
+          "p95": 403.0,
+          "n": 121,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "0:SWING": {
+          "median": 315.0,
+          "p10": 148.0,
+          "p95": 603.0,
+          "n": 121,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 0
+        },
+        "1:GRASP": {
+          "median": 323.5,
+          "p10": 29.0,
+          "p95": 1767.5,
+          "n": 242,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 62
+        },
+        "1:LIFT": {
+          "median": 35.0,
+          "p10": 23.1,
+          "p95": 68.89999999999998,
+          "n": 242,
+          "reference_met": false,
+          "n_negative_v5_prev_done": 62
+        },
+        "1:PLACE": {
+          "median": 256.5,
+          "p10": 183.0,
+          "p95": 567.4499999999994,
+          "n": 242,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 60
+        },
+        "2:GRASP": {
+          "median": 242.0,
+          "p10": 151.5,
+          "p95": 736.95,
+          "n": 242,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 87
+        },
+        "2:SWING": {
+          "median": 329.0,
+          "p10": 61.1,
+          "p95": 2921.5999999999995,
+          "n": 242,
+          "reference_met": true,
+          "n_negative_v5_prev_done": 7
+        }
+      },
+      "task": "RestockBowls",
+      "H": 3600,
+      "source": "trace-restock-v15/restock/summary.json",
+      "source_sha256": "0396dea2c972fdc59728b352ecaf89fa739c3e2fc107fcd8e6f842452259ec63"
+    }
+  },
+  "missing_summary_tasks": [
+    "ppdc",
+    "csm",
+    "tos"
+  ],
+  "head_unsupported_tasks": [],
+  "deadline_mode": "frozen_at_stage_entry",
+  "rule_scopes": {
+    "R-drop": {
+      "primitives": [
+        "LIFT"
+      ]
+    },
+    "R-placemiss": {
+      "exclude_tasks": [
+        "adjheat"
+      ]
+    },
+    "R-release-far": {
+      "exclude_tasks": [
+        "cbl",
+        "sbs",
+        "snack"
+      ]
+    },
+    "R-fall": {
+      "exclude_tasks": [
+        "snack"
+      ]
+    }
+  },
+  "operating_points": {
+    "v18-grid-t95": {
+      "rules": [
+        "R-drop",
+        "R-placemiss",
+        "R-release-far",
+        "R-fall",
+        "R-release-v2"
+      ],
+      "rule_scopes": {
+        "R-drop": {
+          "primitives": [
+            "LIFT"
+          ]
+        },
+        "R-placemiss": {
+          "exclude_tasks": [
+            "adjheat"
+          ]
+        },
+        "R-release-far": {
+          "exclude_tasks": [
+            "cbl",
+            "sbs",
+            "snack"
+          ]
+        },
+        "R-fall": {
+          "exclude_tasks": [
+            "snack"
+          ]
+        }
+      },
+      "fastdrop": {
+        "held_version": "v5",
+        "held_steps": 3,
+        "release_steps": 1,
+        "release_distance": 0.03,
+        "fall_speed": 0.2,
+        "fall_distance": 0.03,
+        "move_distance": 0.02
+      },
+      "fastdrop_v2": {
+        "tasks": {
+          "cbl": {
+            "held_version": "v5",
+            "held_steps": 5,
+            "move_distance": 0,
+            "release_steps": 3,
+            "distance": -1,
+            "guard": "offsource",
+            "threshold": 0
+          },
+          "prepcoffee": {
+            "held_version": "v5",
+            "held_steps": 5,
+            "move_distance": 0,
+            "release_steps": 3,
+            "distance": 0,
+            "guard": "any",
+            "threshold": null
+          },
+          "sbs": {
+            "held_version": "v5",
+            "held_steps": 5,
+            "move_distance": 0.02,
+            "release_steps": 3,
+            "distance": 0,
+            "guard": "tilt",
+            "threshold": 0.8
+          }
+        }
+      },
+      "model_run": "weights/v18-grid-small",
+      "theta": 0.95,
+      "n": 1,
+      "head_every_steps": 16,
+      "head_unsupported_tasks": [],
+      "tracker_held": {
+        "restock": "v6"
+      }
+    }
+  },
+  "default_operating_point": "v18-grid-t95",
+  "head_every_steps": 16,
+  "tracker_held": {
+    "restock": "v6"
+  }
+}

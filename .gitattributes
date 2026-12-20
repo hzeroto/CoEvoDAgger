@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.npz binary
+*.npy binary
+*.pt binary
+*.patch -whitespace
