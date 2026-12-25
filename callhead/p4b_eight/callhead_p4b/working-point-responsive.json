@@ -1,0 +1,29 @@
+{
+  "vis": "mean",
+  "theta": 0.95,
+  "n": 1,
+  "disabled_rules": {
+    "adjheat": [
+      "R-fall",
+      "R-release-far",
+      "wrong-placement"
+    ],
+    "heatmug": [
+      "R-fall",
+      "R-release-far",
+      "wrong-placement"
+    ],
+    "ppdc": [
+      "R-drop",
+      "R-fall",
+      "R-release-far",
+      "knocked-down"
+    ],
+    "snack": [
+      "R-drop",
+      "R-release-far",
+      "wrong-placement"
+    ]
+  },
+  "adjustheat_guard": null
+}

@@ -1,10 +1,18 @@
+"""Instance-aware inputs for snapshot12; the legacy spec remains unchanged."""
 from __future__ import annotations
 
 import re
 import numpy as np
 
-from .spec import RAW_CURATED
+try:
+    from .spec import RAW_CURATED, Normalizer, time_matrix  # noqa: F401
+except ImportError:
+    from spec import RAW_CURATED, Normalizer, time_matrix  # noqa: F401
 
+TARGET = ("oc", "ppdc", "tom", "csm", "tos", "cbl", "sbs", "heatmug", "snack", "prepcoffee", "adjheat", "restock")
+AUX = ("od", "ppcd", "ppcm", "cserve")
+TASKS = TARGET[:-1] + AUX + ("restock",)  # preserve every existing task index
+PRIMS = ("GRASP", "LIFT", "PLACE", "PULL", "ROTATE", "PRESS", "SWING")
 
 PRIV_SLOTS = (
     ("touch", ("grip_touch", "handle_touch", "knob_touch", "touch")),
@@ -16,6 +24,13 @@ PRIV_SLOTS = (
     ("door_q", ("q",)), ("door_qmax", ("qmax",)), ("door_progress", ("progress",)),
     ("button_far", ("far",)),
 )
+
+
+def cells_from_rows(rows):
+    """Vocabulary is local to a snapshot, never a hard-coded global."""
+    cells = {f"{r['task_short']}/{r['stage_key']}" for r in rows}
+    return tuple(sorted(c for c in cells if not c.startswith("restock/")) +
+                 sorted(c for c in cells if c.startswith("restock/")))
 
 
 def select_measurements(table, source=None):

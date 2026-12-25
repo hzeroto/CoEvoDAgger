@@ -54,6 +54,7 @@ from autorescue.sft import (  # noqa: E402
     HIDDEN_FINAL_SEED_RANGE,
     VALID_FREEZE_MODES,
     SFTConfig,
+    assert_disjoint_dataset_keys,
     assert_seed_in_split,
     build_lora_aware_soup_npz,
     build_same_seed_rollout_templates,
@@ -63,10 +64,13 @@ from autorescue.sft import (  # noqa: E402
     load_autodagger_sft_dataset,
     materialize_clean_banks_to_cache,
     parse_gpu_slots,
+    resolve_verified_episode_identity,
     select_best_checkpoint,
     serve_sft_checkpoint,
+    synthesize_nsp_variants,
     synthesize_wise_ft_sweep,
     train_autodagger_sft,
+    validate_heldout_anchor_records,
 )
 
 DEFAULT_SELECTIVE_HOOK_PATH = REPO_ROOT / "examples" / "hooks" / "selective_supervision.py"
@@ -84,6 +88,56 @@ def _parse_float_grid(raw: str) -> tuple[float, ...]:
     if not vals:
         raise ValueError("alpha grid must contain at least one float in [0, 1]")
     return vals
+
+
+def _load_forbidden_training_keys(
+    sft_npz_path: Path,
+    manifest_override: Path | None = None,
+    *,
+    allow_unverified: bool = False,
+) -> set[tuple[str, str, int]] | None:
+    """Load verified `(task, split, seed)` training keys from `training_manifest.json` (fail-closed)."""
+    explicit = manifest_override is not None
+    cand = Path(manifest_override) if explicit else (Path(sft_npz_path).parent / "training_manifest.json")
+    if not cand.is_file():
+        if explicit:
+            raise FileNotFoundError(
+                f"Seed firewall violation: explicit --training-manifest not found: {cand}"
+            )
+        if allow_unverified:
+            return None
+        raise FileNotFoundError(
+            f"Seed firewall violation: training_manifest.json not found next to {sft_npz_path}; "
+            "pass --training-manifest <path> or explicitly opt in with --allow-unverified-manifest"
+        )
+    payload = json.loads(cand.read_text(encoding="utf-8"))
+    raw_keys = payload.get("training_episode_keys")
+    if not isinstance(raw_keys, list) or not raw_keys:
+        raise ValueError(
+            f"Seed firewall violation: training manifest {cand} is missing a non-empty 'training_episode_keys' list"
+        )
+    keys: set[tuple[str, str, int]] = set()
+    for item in raw_keys:
+        if not isinstance(item, (list, tuple)) or len(item) != 3:
+            raise ValueError(f"Seed firewall violation: malformed key {item!r} in training manifest {cand}")
+        raw_task, raw_split, raw_seed = item
+        if (
+            not isinstance(raw_task, str)
+            or not raw_task.strip()
+            or not isinstance(raw_split, str)
+            or not raw_split.strip()
+            or type(raw_seed) is not int
+        ):
+            raise ValueError(f"Seed firewall violation: invalid identity {item!r} in training manifest {cand}")
+        tk, sp, sd = resolve_verified_episode_identity(
+            {"task": raw_task, "split": raw_split, "seed": raw_seed},
+            require_explicit_split=True,
+            require_seed=True,
+            require_task=True,
+        )
+        assert_seed_in_split(sd, "train_dev", env_split=sp)
+        keys.add((tk, sp, sd))
+    return keys
 
 
 def _load_cache_records(cache_index_paths: list[Path]) -> list[dict[str, Any]]:
@@ -189,6 +243,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
         cotrain_ratio=args.cotrain_ratio,
         match_cotrain_to_rescue_tasks=bool(args.match_cotrain_to_rescue_tasks),
         mask_teacher_base_dims=True,
+        truncate_at_controller_switches=bool(args.truncate_at_controller_switches),
         batch_size=args.batch_size,
         subset_limit=args.subset_limit,
         lead_in_steps=args.lead_in_steps,
@@ -232,10 +287,12 @@ def _cmd_train(args: argparse.Namespace) -> int:
                     data_mode="cotrain_only",
                     cotrain_count=0,
                     batch_size=32,
+                    grad_accum_steps=1,
                     compact_stationary=False,
                 ),
                 extra_cotrain_records=heldout_recs,
             )
+            assert_disjoint_dataset_keys(dataset.verified_episode_keys, heldout_ds.verified_episode_keys)
             heldout_batch = heldout_ds.build_fixed_cotrain_anchor_batch(batch_size=32, seed=42)
             del heldout_ds
             import gc
@@ -272,6 +329,12 @@ def _cmd_train(args: argparse.Namespace) -> int:
 
 def _cmd_wise_bridge(args: argparse.Namespace) -> int:
     heldout_recs = _load_cache_records(args.heldout_anchor_index)
+    forbidden = _load_forbidden_training_keys(
+        args.sft_npz,
+        getattr(args, "training_manifest", None),
+        allow_unverified=bool(getattr(args, "allow_unverified_manifest", False)),
+    )
+    validate_heldout_anchor_records(heldout_recs, forbidden_keys=forbidden)
     alphas = _parse_float_grid(args.alphas)
     const_alphas = _parse_float_grid(args.save_constant_alphas) if args.save_constant_alphas else ()
     summary = synthesize_wise_ft_sweep(
@@ -287,6 +350,30 @@ def _cmd_wise_bridge(args: argparse.Namespace) -> int:
         alpha_lora=args.alpha_lora,
         alpha_act=args.alpha_act,
         alpha_img=args.alpha_img,
+        forbidden_training_keys=forbidden,
+    )
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+def _cmd_nsp_proj(args: argparse.Namespace) -> int:
+    heldout_recs = _load_cache_records(args.heldout_anchor_index)
+    forbidden = _load_forbidden_training_keys(
+        args.sft_npz,
+        getattr(args, "training_manifest", None),
+        allow_unverified=bool(getattr(args, "allow_unverified_manifest", False)),
+    )
+    validate_heldout_anchor_records(heldout_recs, forbidden_keys=forbidden)
+    summary = synthesize_nsp_variants(
+        args.sft_npz,
+        heldout_anchor_records=heldout_recs,
+        out_dir=args.out_dir,
+        ckpt_dir=args.ckpt_dir,
+        variants=args.variants,
+        num_batches=args.num_batches,
+        batch_size=args.batch_size,
+        seed=args.seed,
+        forbidden_training_keys=forbidden,
     )
     print(json.dumps(summary, indent=2))
     return 0
@@ -476,6 +563,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Restrict co-training sampling to tasks present in the rescue pool.",
     )
+    p_train.add_argument(
+        "--truncate-at-controller-switches",
+        action="store_true",
+        default=False,
+        help="Strictly truncate action chunks at controller switch boundaries (default: False, protecting handover transitions).",
+    )
     p_train.add_argument("--batch-size", type=int, default=32)
     p_train.add_argument("--lead-in-steps", type=int, default=16)
     p_train.add_argument("--boundary-weight", type=float, default=2.0)
@@ -511,6 +604,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_wise = sub.add_parser("wise-bridge", help="Synthesize LoRA-Aware WiSE-FT checkpoints & select zero-rollout alpha*")
     p_wise.add_argument("--sft-npz", type=Path, required=True)
     p_wise.add_argument("--heldout-anchor-index", type=Path, nargs="+", required=True)
+    p_wise.add_argument("--training-manifest", type=Path, default=None)
+    p_wise.add_argument("--allow-unverified-manifest", action="store_true")
     p_wise.add_argument("--out-dir", type=Path, required=True)
     p_wise.add_argument("--source-tag", type=str, default="sft_ckpt")
     p_wise.add_argument(
@@ -541,6 +636,27 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Optional modality-specific override for SigLIP vision encoder alpha in [0, 1] (default: sweep alpha).",
     )
     p_wise.set_defaults(func=_cmd_wise_bridge)
+
+    p_nsp = sub.add_parser(
+        "nsp-proj",
+        help="Synthesize Prior-Anchored Null-Space Projected (NSP) checkpoints (Table 2b ablation)",
+    )
+    p_nsp.add_argument("--sft-npz", type=Path, required=True)
+    p_nsp.add_argument("--heldout-anchor-index", type=Path, nargs="+", required=True)
+    p_nsp.add_argument("--training-manifest", type=Path, default=None)
+    p_nsp.add_argument("--allow-unverified-manifest", action="store_true")
+    p_nsp.add_argument("--out-dir", type=Path, required=True)
+    p_nsp.add_argument("--ckpt-dir", type=Path, default=DEFAULT_CKPT_DIR)
+    p_nsp.add_argument("--num-batches", type=int, default=16)
+    p_nsp.add_argument("--batch-size", type=int, default=8)
+    p_nsp.add_argument("--seed", type=int, default=20261203)
+    p_nsp.add_argument(
+        "--variants",
+        nargs="+",
+        default=["NSP_r16_g70_L75:16:0.70:0.75"],
+        help="Each entry: NAME:NULL_RANK:GAMMA_AE:ALPHA_LORA",
+    )
+    p_nsp.set_defaults(func=_cmd_nsp_proj)
 
     p_soup = sub.add_parser(
         "soup-ckpts",

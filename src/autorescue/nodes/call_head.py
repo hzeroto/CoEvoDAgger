@@ -216,15 +216,54 @@ class OrthogonalDualSentinel:
 
 DEFAULT_CALLHEAD12_OPERATING_POINT: str = "v18-grid-t95"
 CALLHEAD12_GRID_OPERATING_POINT = "v18-grid-t95"
+CALLHEAD_P4B_OPERATING_POINT = "p4b-l2"
+CALLHEAD_BTASK_OPERATING_POINT = "b-task-v19"
 _CALLHEAD12_HEAD_CACHE: dict[tuple[str, str], Any] = {}
 
 
 def ensure_callhead12_on_path(operating_point: str = DEFAULT_CALLHEAD12_OPERATING_POINT) -> Path:
-    """Locate the CallHead deployment package for this process."""
-    folder = "callhead"
+    """Locate the CallHead deployment package for `operating_point` (`v18-grid-t95`, `p4b-l2`, or `b-task-v19`)."""
     repo_root = Path(__file__).resolve().parents[3]
-    candidates = [repo_root / folder]
     env_root = os.environ.get("AUTODAGGER_PROJECT_ROOT", "").strip()
+
+    if operating_point == CALLHEAD_P4B_OPERATING_POINT:
+        candidates_p4b: list[Path] = []
+        env_p4b = os.environ.get("AUTORESCUE_CALLHEAD_P4B_DIR", "").strip()
+        if env_p4b:
+            candidates_p4b.append(Path(env_p4b))
+        candidates_p4b.append(repo_root / "callhead" / "p4b_eight")
+        if env_root:
+            candidates_p4b.append(Path(env_root) / "callhead" / "p4b_eight")
+        for ch_root in candidates_p4b:
+            if (ch_root / "callhead_p4b" / "policy.py").is_file():
+                s_str = str(ch_root)
+                if s_str not in sys.path:
+                    sys.path.insert(0, s_str)
+                return ch_root
+        raise FileNotFoundError(
+            f"Could not locate the Gold-8 CallHead (p4b_eight) deployment in {[str(p) for p in candidates_p4b]}"
+        )
+
+    if operating_point == CALLHEAD_BTASK_OPERATING_POINT:
+        candidates_bt: list[Path] = []
+        env_bt = os.environ.get("AUTORESCUE_CALLHEAD_BTASK_DIR", "").strip()
+        if env_bt:
+            candidates_bt.append(Path(env_bt))
+        candidates_bt.append(repo_root / "callhead" / "b_task")
+        if env_root:
+            candidates_bt.append(Path(env_root) / "callhead" / "b_task")
+        for ch_root in candidates_bt:
+            if (ch_root / "callhead_b_task" / "policy.py").is_file():
+                s_str = str(ch_root)
+                if s_str not in sys.path:
+                    sys.path.insert(0, s_str)
+                return ch_root
+        raise FileNotFoundError(
+            f"Could not locate the transfer-task CallHead (b_task) deployment in {[str(p) for p in candidates_bt]}"
+        )
+
+    folder = "callhead"
+    candidates = [repo_root / folder]
     if env_root:
         candidates.append(Path(env_root) / folder)
     for ch_root in candidates:
@@ -308,6 +347,11 @@ class CallHead12Runtime:
         head_override: Any = None,
     ) -> None:
         self.operating_point = str(operating_point or DEFAULT_CALLHEAD12_OPERATING_POINT)
+        self._is_p4b: bool = self.operating_point == CALLHEAD_P4B_OPERATING_POINT
+        self._is_btask: bool = self.operating_point in (
+            CALLHEAD_BTASK_OPERATING_POINT,
+            CALLHEAD_P4B_OPERATING_POINT,
+        )
         self.task = str(task)
         self.last_measure: dict[str, Any] = {}
         self.last_tracker_out: dict[str, Any] = {}
@@ -315,6 +359,61 @@ class CallHead12Runtime:
         self.decision_scores: int = 0
         self.step_count: int = 0
         self._head_cadence_anchor_t: int = 0
+
+        if self._is_btask:
+            ch_root = ensure_callhead12_on_path(self.operating_point)
+            if self._is_p4b:
+                from callhead_p4b import CallHead as P4bCallHead
+                from callhead_p4b import EpisodePolicy as P4bEpisodePolicy
+                from callhead_p4b import Tracker12 as P4bTracker12
+                from callhead_p4b.policy import EXEC_CHUNK
+
+                self._btask_exec_chunk: int = int(EXEC_CHUNK)
+                self.tracker = P4bTracker12(self.task)
+                self.tracker.init(env)
+                if head_override is not None:
+                    head_inst = head_override
+                else:
+                    weights_dir = str((ch_root / "weights").resolve())
+                    cache_key = (f"p4b:{weights_dir}", str(device))
+                    head_inst = _CALLHEAD12_HEAD_CACHE.get(cache_key)
+                    if head_inst is None:
+                        head_inst = P4bCallHead(weights_dir, device=str(device))
+                        _CALLHEAD12_HEAD_CACHE[cache_key] = head_inst
+                self.head = head_inst
+                self.policy = P4bEpisodePolicy(self.task, self.tracker.route, self.head)
+                self._btask_threshold: float = float(self.policy.work["theta"])
+                self._p4b_min_n: int = int(self.policy.work.get("n", 1))
+            else:
+                from callhead_b_task import CallHead as BTaskCallHead
+                from callhead_b_task import EpisodePolicy as BTaskEpisodePolicy
+                from callhead_b_task import Tracker12 as BTaskTracker12
+                from callhead_b_task.policy import EXEC_CHUNK, THRESHOLD
+
+                self._btask_threshold = float(THRESHOLD)
+                self._btask_exec_chunk = int(EXEC_CHUNK)
+                self._p4b_min_n = 1
+                self.tracker = BTaskTracker12(self.task, held_rule="v6")
+                self.tracker.init(env)
+                if head_override is not None:
+                    head_inst = head_override
+                else:
+                    weights_dir = str((ch_root / "weights").resolve())
+                    cache_key = (f"btask:{weights_dir}", str(device))
+                    head_inst = _CALLHEAD12_HEAD_CACHE.get(cache_key)
+                    if head_inst is None:
+                        head_inst = BTaskCallHead(weights_dir, device=str(device))
+                        _CALLHEAD12_HEAD_CACHE[cache_key] = head_inst
+                self.head = head_inst
+                self.policy = BTaskEpisodePolicy(self.task, self.tracker.route, self.head)
+            self.short_task = str(self.policy.task)
+            self.tables = {**copy.deepcopy(self.policy.tables), "route": list(self.tracker.route)}
+            self.used_tables_fallback = False
+            self.horizon = int(self.tables["H"])
+            self.rules = self.policy.rules
+            self.cfg = {"operating_point": self.operating_point, "threshold": self._btask_threshold}
+            self.head_enabled = self.head is not None
+            return
 
         ensure_callhead12_on_path(self.operating_point)
         from stagehead.deploy12._shared import load_config, make_tracker, short_task
@@ -356,11 +455,54 @@ class CallHead12Runtime:
         self.policy = CallPolicy(self.task, self.head, self.rules, self.cfg)
         self.head_enabled = getattr(self.policy, "head", self.head) is not None
 
+    def _btask_step_rules(self, t_i: int, x: dict[str, Any], tr: dict[str, Any]) -> list[dict[str, Any]]:
+        """Mirror `callhead_b_task` / `callhead_p4b` `EpisodePolicy.update` step-level state & rule evaluation."""
+        pol = self.policy
+        row = pol.route.get(int(tr["stage_index"]), pol.row)
+        pol.ended = bool(tr.get("done") or x.get("env_success") or t_i >= self.horizon)
+        active = row is not None and int(tr.get("stage", -1)) >= 0
+        pol.last_t = t_i
+        pair = (tr["stage"], tr["op_index"])
+        if pol.previous is not None and pair != pol.previous:
+            pol.entered = t_i
+            if self._is_p4b:
+                pol.above = 0
+        pol.previous, pol.row = pair, row
+        if pol.ended:
+            if self._is_p4b:
+                pol.above = 0
+            return []
+        if self._is_p4b and not active:
+            pol.above = 0
+        events = list(pol.rules.update(t_i, x, tr)) + list(pol._drop_events(t_i, x))
+        if self._is_p4b:
+            guard = getattr(pol, "adjustheat_guard", None)
+            if guard is not None:
+                events.extend(guard.update(t_i, x, row if active else None, events))
+            disabled = getattr(pol, "disabled", frozenset())
+            if disabled:
+                events = [e for e in events if e["rule"] not in disabled]
+        return events
+
     def on_step(self, t: int, env: Any) -> dict[str, Any]:
         t_i = int(t)
         x = self.tracker.measure(env)
         tr = self.tracker.step(x)
-        ans = self.policy.on_step(t_i, tr, x, H=self.horizon)
+        if getattr(self, "_is_btask", False):
+            events = self._btask_step_rules(t_i, x, tr)
+            called = bool(events)
+            if called and self.policy.first_call is None:
+                self.policy.first_call = t_i
+            reason = str(events[0].get("rule") or "rule") if events else None
+            ans: dict[str, Any] = {
+                "call": called,
+                "reason": reason,
+                "t": t_i,
+                "events": events,
+                "above_run": 0,
+            }
+        else:
+            ans = self.policy.on_step(t_i, tr, x, H=self.horizon)
         self.last_measure = x
         self.last_tracker_out = tr
         self.step_count += 1
@@ -381,14 +523,69 @@ class CallHead12Runtime:
         if not self.head_enabled or siglip_grid_fp16 is None:
             return {"call": False, "reason": None, "t": int(t), "events": [], "above_run": 0}
         q_arr = np.asarray(remaining_native_actions, dtype=np.float32).reshape(-1, 12)[:16]
+        _sig_arr = np.asarray(siglip_grid_fp16, dtype=np.float16)
+        if (
+            getattr(self, "_is_p4b", False)
+            and _sig_arr.ndim == 3
+            and getattr(self.head, "config", {}).get("cfg", {}).get("vis") == "mean"
+        ):
+            _sig_arr = _sig_arr.astype(np.float32).mean(axis=1).astype(np.float16)
         obs_payload = {
             **pi05_request,
-            "siglip_features": np.asarray(siglip_grid_fp16, dtype=np.float16),
+            "siglip_features": _sig_arr,
             "queue_native": q_arr,
             "queue_mask": np.ones((len(q_arr),), dtype=np.float32),
             "raw": raw_env_obs,
         }
         t_i = int(t)
+        if getattr(self, "_is_btask", False):
+            pol = self.policy
+            tr = self.last_tracker_out
+            row = pol.row
+            active = (not pol.ended) and (row is not None) and int(tr.get("stage", -1)) >= 0
+            anchor_i = int(getattr(self, "_head_cadence_anchor_t", 0))
+            cad_i = max(1, int(self._btask_exec_chunk))
+            if (not active) or ((t_i - anchor_i) % cad_i != 0):
+                return {"call": False, "reason": None, "t": t_i, "events": [], "above_run": 0}
+            key = row["stage_key"]
+            budget = pol.tables["budget_B"].get(key)
+            deadline = (
+                self.horizon
+                if budget is None
+                else min(t_i + int(budget), self.horizon - int(pol.tables["reserve_R"].get(key) or 0))
+            )
+            context = {**tr, **row, "task_short": pol.task, "B": budget}
+            score_out = self.head.score(
+                obs_payload,
+                context,
+                self.last_measure,
+                t_i,
+                self.horizon,
+                int(pol.entered),
+                int(deadline),
+            )
+            risk = float(score_out["risk"])
+            self.last_risk = risk
+            self.decision_scores += 1
+            if self._is_p4b:
+                pol.above = (int(pol.above) + 1) if risk >= self._btask_threshold else 0
+                called = int(pol.above) >= int(getattr(self, "_p4b_min_n", 1))
+                above_out = int(pol.above)
+            else:
+                called = risk >= self._btask_threshold
+                above_out = int(called)
+            if called and pol.first_call is None:
+                pol.first_call = t_i
+            return {
+                "call": called,
+                "reason": "head" if called else None,
+                "risk": risk,
+                "risk_std": float(score_out["risk_std"]) if score_out.get("risk_std") is not None else None,
+                "threshold": self._btask_threshold,
+                "t": t_i,
+                "events": [],
+                "above_run": above_out,
+            }
         cadence = getattr(self.policy, "head_every_steps", None)
         anchor_i = int(getattr(self, "_head_cadence_anchor_t", 0))
         override_cadence = False
@@ -429,7 +626,10 @@ class CallHead12Runtime:
     def current_stage_summary(self) -> dict[str, Any]:
         """Return lightweight sub-stage progress summary for multi-cycle Return->Re-Call gating."""
         tr = self.last_tracker_out or {}
-        row = getattr(getattr(self.rules, "context", None), "row", None) or {}
+        if getattr(self, "_is_btask", False):
+            row = getattr(self.policy, "row", None) or {}
+        else:
+            row = getattr(getattr(self.rules, "context", None), "row", None) or {}
         raw_op_stage = tr.get("op_stage")
         op_stage = [int(x) for x in raw_op_stage] if raw_op_stage is not None else []
         stage_index = int(tr.get("stage_index", -1))
@@ -448,6 +648,30 @@ class CallHead12Runtime:
 
     def snapshot_state(self) -> dict[str, Any]:
         """Snapshot lightweight Python tracker/rules/policy state (excluding read-only neural `head`)."""
+        if getattr(self, "_is_btask", False):
+            pol = self.policy
+            return {
+                "is_btask": True,
+                "tracker": copy.deepcopy(self.tracker),
+                "rules": copy.deepcopy(pol.rules),
+                "btask_state": {
+                    "drops": copy.deepcopy(pol.drops),
+                    "last_t": int(pol.last_t),
+                    "previous": copy.deepcopy(pol.previous),
+                    "row": copy.deepcopy(pol.row),
+                    "entered": int(pol.entered),
+                    "first_call": pol.first_call,
+                    "ended": bool(pol.ended),
+                    "above": int(getattr(pol, "above", 0)),
+                    "adjustheat_guard": copy.deepcopy(getattr(pol, "adjustheat_guard", None)),
+                },
+                "last_measure": copy.deepcopy(self.last_measure),
+                "last_tracker_out": copy.deepcopy(self.last_tracker_out),
+                "last_risk": self.last_risk,
+                "decision_scores": int(self.decision_scores),
+                "step_count": int(self.step_count),
+                "head_cadence_anchor_t": int(getattr(self, "_head_cadence_anchor_t", 0)),
+            }
         return {
             "tracker": copy.deepcopy(self.tracker),
             "rules": copy.deepcopy(self.rules),
@@ -473,6 +697,29 @@ class CallHead12Runtime:
         """Losslessly restore tracker/rules/policy state to an anchor or micro-snapshot."""
         if not snap:
             return
+        if getattr(self, "_is_btask", False):
+            self.tracker = copy.deepcopy(snap["tracker"])
+            self.rules = copy.deepcopy(snap["rules"])
+            self.policy.rules = self.rules
+            bs = snap["btask_state"]
+            self.policy.drops = copy.deepcopy(bs["drops"])
+            self.policy.last_t = int(bs["last_t"])
+            self.policy.previous = copy.deepcopy(bs["previous"])
+            self.policy.row = copy.deepcopy(bs["row"])
+            self.policy.entered = int(bs["entered"])
+            self.policy.first_call = bs["first_call"]
+            self.policy.ended = bool(bs["ended"])
+            if self._is_p4b:
+                self.policy.above = int(bs.get("above", 0))
+                if "adjustheat_guard" in bs:
+                    self.policy.adjustheat_guard = copy.deepcopy(bs["adjustheat_guard"])
+            self.last_measure = copy.deepcopy(snap["last_measure"])
+            self.last_tracker_out = copy.deepcopy(snap["last_tracker_out"])
+            self.last_risk = snap["last_risk"]
+            self.decision_scores = int(snap["decision_scores"])
+            self.step_count = int(snap["step_count"])
+            self._head_cadence_anchor_t = int(snap.get("head_cadence_anchor_t", 0))
+            return
         self.tracker = copy.deepcopy(snap["tracker"])
         self.rules = copy.deepcopy(snap["rules"])
         self.policy.rules = self.rules
@@ -495,6 +742,27 @@ class CallHead12Runtime:
     def _sync_rules_clock(self, t_step: int, *, clear_release_state: bool = False) -> None:
         """Keep `LiveRules`, `FastDropRules`, and `FastDropV2Rules` step clocks contiguous across rewinds."""
         t_i = int(t_step)
+        if getattr(self, "_is_btask", False):
+            self.policy.last_t = t_i - 1
+            fast = getattr(self.policy.rules, "fast", None)
+            if fast is not None:
+                fast.last_t = t_i - 1
+            if clear_release_state:
+                self.policy.rules.reset()
+                if fast is not None:
+                    fast.last_t = t_i - 1
+                for st_obj in self.policy.drops.values():
+                    st_obj.update(held=0, free=0, armed=False)
+                if self._is_p4b:
+                    self.policy.above = 0
+                    g = getattr(self.policy, "adjustheat_guard", None)
+                    if g is not None:
+                        g.pending.clear()
+                        g.knob_op = None
+                        g.best_gap = None
+                        g.progress_at = None
+                        g.touched = False
+            return
         self.rules.last_t = t_i - 1
         for sub_name in ("fastdrop", "fastdrop_v2"):
             sub = getattr(self.rules, sub_name, None)
@@ -524,8 +792,11 @@ class CallHead12Runtime:
         self._sync_rules_clock(t_i, clear_release_state=False)
         x = self.tracker.measure(env)
         tr = self.tracker.step(x)
-        self.policy.on_step(t_i, tr, x, H=self.horizon)
-        self.policy.above_run = 0
+        if getattr(self, "_is_btask", False):
+            self._btask_step_rules(t_i, x, tr)
+        else:
+            self.policy.on_step(t_i, tr, x, H=self.horizon)
+            self.policy.above_run = 0
         self.last_measure = x
         self.last_tracker_out = tr
         self.step_count += 1
@@ -535,6 +806,12 @@ class CallHead12Runtime:
         """Boundary Lock #2: refresh stage timer, sub-rule clocks, and release latches at handback `t_hb`."""
         t_i = int(t_hb)
         self._head_cadence_anchor_t = t_i
+        if getattr(self, "_is_btask", False):
+            self._sync_rules_clock(t_i, clear_release_state=True)
+            self.policy.entered = t_i
+            self.policy.first_call = None
+            self.policy.ended = False
+            return self.current_stage_summary()
         from stagehead.deploy12._shared import deadline
 
         self.policy.above_run = 0

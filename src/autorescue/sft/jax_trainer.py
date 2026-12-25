@@ -26,7 +26,7 @@ from .config import (
     PROMPT_MAX_TOKENS,
     SFTConfig,
 )
-from .dataset import AutoDaggerSFTDataset, load_autodagger_sft_dataset
+from .dataset import AutoDaggerSFTDataset, load_autodagger_sft_dataset, write_training_manifest
 
 _ACTION_EXPERT_RE = re.compile(ACTION_EXPERT_PATH_REGEX)
 
@@ -1454,6 +1454,7 @@ def train_autodagger_sft(
         "base_checkpoint_dir": str(ckpt_path),
         "rescue_episode_count": dataset.rescue_episode_count,
         "cotrain_episode_count": dataset.cotrain_episode_count,
+        "verified_task_counts": dict(dataset.verified_task_counts),
         "rescue_seed_list": sorted(
             {int(ep["seed"]) for ep in dataset.episodes if not ep["is_cotrain"] and ep["seed"] >= 0}
         ),
@@ -1476,6 +1477,7 @@ def train_autodagger_sft(
     tmp_sum = out_root / f".train_summary.tmp_{os.getpid()}.json"
     tmp_sum.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     tmp_sum.replace(summary_path)
+    write_training_manifest(dataset, out_root, round_id=cfg.round_id)
     return summary
 
 

@@ -51,6 +51,206 @@ def parse_source_id(source_id: str) -> tuple[str, int]:
     return m.group("task"), int(m.group("seed"))
 
 
+def _parse_strict_int_seed(raw_val: Any, label: str) -> int:
+    """Parse an exact integer seed, rejecting booleans and non-integer floats."""
+    if isinstance(raw_val, (bool, np.bool_)):
+        raise ValueError(f"Seed firewall violation: invalid boolean seed {raw_val!r} for record {label!r}")
+    if isinstance(raw_val, (int, np.integer)):
+        return int(raw_val)
+    if isinstance(raw_val, (float, np.floating)):
+        if not np.isfinite(raw_val) or not float(raw_val).is_integer():
+            raise ValueError(f"Seed firewall violation: non-integer float seed {raw_val!r} for record {label!r}")
+        return int(raw_val)
+    text = str(raw_val).strip()
+    if not text or not re.fullmatch(r"-?\d+", text):
+        raise ValueError(f"Seed firewall violation: non-integer seed {raw_val!r} for record {label!r}")
+    return int(text)
+
+
+def read_npz_identity_metadata(npz_data: Mapping[str, Any], label: str) -> dict[str, Any]:
+    """Read and validate scalar/single-element `(task, split, seed)` identity fields from an `.npz` archive."""
+    meta: dict[str, Any] = {}
+    files = set(npz_data.files) if hasattr(npz_data, "files") else set(npz_data.keys())
+    for str_key in ("task", "split"):
+        if str_key in files:
+            arr = np.asarray(npz_data[str_key]).reshape(-1)
+            if arr.size == 0:
+                continue
+            vals = {str(v).strip().lower() for v in arr.tolist() if str(v).strip()}
+            if len(vals) > 1:
+                raise ValueError(
+                    f"Seed firewall violation: multi-valued NPZ {str_key} metadata {sorted(vals)} for record {label!r}"
+                )
+            if vals:
+                meta[str_key] = next(iter(vals))
+    if "seed" in files:
+        arr = np.asarray(npz_data["seed"]).reshape(-1)
+        if arr.size > 0:
+            parsed_vals = {_parse_strict_int_seed(v, label) for v in arr.tolist()}
+            if len(parsed_vals) > 1:
+                raise ValueError(
+                    f"Seed firewall violation: multi-valued NPZ seed metadata {sorted(parsed_vals)} for record {label!r}"
+                )
+            meta["seed"] = next(iter(parsed_vals))
+    return meta
+
+
+def resolve_verified_episode_identity(
+    rec_obj: Mapping[str, Any],
+    *,
+    summary_obj: Mapping[str, Any] | None = None,
+    npz_meta: Mapping[str, Any] | None = None,
+    require_explicit_split: bool = True,
+    require_seed: bool = True,
+    require_task: bool = True,
+) -> tuple[str, str, int]:
+    """Cross-verify `(task, split, seed)` across index, summary, NPZ metadata, and `<Task>_s<NNN>` IDs (fail-closed)."""
+    label = str(
+        rec_obj.get("episode_uid")
+        or rec_obj.get("branch_id")
+        or rec_obj.get("source_id")
+        or rec_obj.get("npz_path")
+        or rec_obj.get("task")
+        or "<unknown>"
+    )
+    s_map = summary_obj if isinstance(summary_obj, Mapping) else {}
+    n_map = npz_meta if isinstance(npz_meta, Mapping) else {}
+
+    # 1. Task consistency across explicit fields and `<Task>_s<NNN>` IDs
+    tasks = {
+        str(t).strip().lower()
+        for t in (rec_obj.get("task"), s_map.get("task"), n_map.get("task"))
+        if t is not None and str(t).strip()
+    }
+
+    # 2. Environment split presence & consistency (never silently default missing split on external indices)
+    splits = {
+        str(s).strip().lower()
+        for s in (rec_obj.get("split"), s_map.get("split"), n_map.get("split"))
+        if s is not None and str(s).strip()
+    }
+    if len(splits) > 1:
+        raise ValueError(
+            f"Seed firewall violation: conflicting split metadata {sorted(splits)} for record {label!r}"
+        )
+    if not splits:
+        if require_explicit_split:
+            raise ValueError(
+                f"Seed firewall violation: missing verifiable environment split for record {label!r}"
+            )
+        ep_split = "pretrain"
+    else:
+        ep_split = next(iter(splits))
+    if ep_split != "pretrain":
+        raise ValueError(
+            f"Seed firewall violation: non-pretrain split={ep_split!r} data is forbidden in SFT/anchor datasets "
+            f"(record={label!r})"
+        )
+
+    # 3. Multi-source seed & task consistency across explicit fields and parseable `<Task>_s<NNN>` IDs
+    explicit_seeds: set[int] = set()
+    for src in (rec_obj.get("seed"), s_map.get("seed"), n_map.get("seed")):
+        if src is not None and str(src).strip() != "":
+            val = _parse_strict_int_seed(src, label)
+            if val >= 0 or require_seed:
+                explicit_seeds.add(val)
+
+    id_seeds: set[int] = set()
+    id_tasks: set[str] = set()
+    for raw_id in (rec_obj.get("source_id"), rec_obj.get("branch_id"), rec_obj.get("episode_uid")):
+        raw_str = str(raw_id or "").strip()
+        if raw_str:
+            try:
+                p_task, p_seed = parse_source_id(raw_str)
+                id_seeds.add(int(p_seed))
+                clean_task = re.sub(r"^r\d+_", "", p_task).strip().lower()
+                if clean_task:
+                    id_tasks.add(clean_task)
+            except Exception:
+                pass
+    if not explicit_seeds and not id_seeds and rec_obj.get("npz_path"):
+        try:
+            p_task, p_seed = parse_source_id(Path(str(rec_obj["npz_path"])).stem)
+            id_seeds.add(int(p_seed))
+            clean_task = re.sub(r"^r\d+_", "", p_task).strip().lower()
+            if clean_task:
+                id_tasks.add(clean_task)
+        except Exception:
+            pass
+
+    all_tasks = tasks | id_tasks
+    if len(all_tasks) > 1:
+        raise ValueError(
+            f"Seed firewall violation: conflicting task metadata {sorted(all_tasks)} for record {label!r}"
+        )
+    if not all_tasks:
+        if require_task:
+            raise ValueError(f"Seed firewall violation: missing verifiable task for record {label!r}")
+        task_key = ""
+    else:
+        task_key = next(iter(all_tasks))
+
+    all_seeds = explicit_seeds | id_seeds
+    if len(all_seeds) > 1:
+        raise ValueError(
+            f"Seed firewall violation: conflicting seed metadata {sorted(all_seeds)} for record {label!r}"
+        )
+    if not all_seeds:
+        if require_seed:
+            raise ValueError(
+                f"Seed firewall violation: record is missing a verifiable non-negative seed (record={label!r})"
+            )
+        seed_val = -1
+    else:
+        seed_val = next(iter(all_seeds))
+        if seed_val < 0 and require_seed:
+            raise ValueError(
+                f"Seed firewall violation: invalid negative seed {seed_val} for record {label!r}"
+            )
+
+    return task_key, ep_split, seed_val
+
+
+def assert_disjoint_dataset_keys(
+    training_keys: Sequence[tuple[str, str, int]] | set[tuple[str, str, int]],
+    anchor_keys: Sequence[tuple[str, str, int]] | set[tuple[str, str, int]],
+) -> None:
+    """Reject any `(task, split, seed)` overlap between verified training episodes and held-out anchors."""
+    norm_train = {(str(t).strip().lower(), str(sp).strip().lower(), int(sd)) for t, sp, sd in training_keys}
+    norm_anchor = {(str(t).strip().lower(), str(sp).strip().lower(), int(sd)) for t, sp, sd in anchor_keys}
+    overlap = sorted(norm_train & norm_anchor)
+    if overlap:
+        raise ValueError(
+            f"Seed firewall violation: held-out anchor overlaps the training pool on {overlap[:5]} "
+            f"(total_overlap={len(overlap)})"
+        )
+
+
+def write_training_manifest(
+    dataset: AutoDaggerSFTDataset,
+    out_dir: str | Path,
+    *,
+    round_id: str | None = None,
+) -> Path:
+    """Persist verified training episode keys & task counts from the loaded dataset (single source of truth)."""
+    out_path = Path(out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    manifest_path = out_path / "training_manifest.json"
+    payload = {
+        "schema": "autodagger_training_manifest_v1",
+        "round_id": str(round_id if round_id is not None else dataset.cfg.round_id),
+        "dataset_sha256": dataset.dataset_sha256,
+        "rescue_episode_count": int(dataset.rescue_episode_count),
+        "cotrain_episode_count": int(dataset.cotrain_episode_count),
+        "task_episode_counts": dict(dataset.verified_task_counts),
+        "training_episode_keys": [list(k) for k in dataset.verified_episode_keys],
+    }
+    tmp = out_path / f".training_manifest.tmp_{os.getpid()}.json"
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    tmp.replace(manifest_path)
+    return manifest_path
+
+
 def discover_clean_bank_records(
     bank_or_run_dirs: Sequence[str | Path],
     *,
@@ -108,26 +308,30 @@ def discover_clean_bank_records(
                         if cand_p.is_file() and cand_p not in found_res_files:
                             found_res_files.append(cand_p)
 
-                if found_res_files:
-                    passed_any = False
-                    last_sr: Any = None
-                    last_path: Path = found_res_files[0]
-                    for res_p in found_res_files:
-                        ep_res = json.loads(res_p.read_text(encoding="utf-8"))
-                        sr = ep_res.get("strict_replay") or {}
-                        last_sr = sr
-                        last_path = res_p
-                        if (
-                            sr.get("strict_replay_passed") is True
-                            and sr.get("final_success") is True
-                            and sr.get("max_abs_diff") == 0.0
-                        ):
-                            passed_any = True
-                            break
-                    if not passed_any:
-                        raise ValueError(
-                            f"Episode {ep_resolved} failed Strict Replay gate in {last_path}: {last_sr}"
-                        )
+                if not found_res_files:
+                    raise ValueError(
+                        f"Episode {ep_resolved} is missing a Strict Replay certificate "
+                        f"(episode_result.json or result.json) while require_strict_replay=True"
+                    )
+                passed_any = False
+                last_sr: Any = None
+                last_path: Path = found_res_files[0]
+                for res_p in found_res_files:
+                    ep_res = json.loads(res_p.read_text(encoding="utf-8"))
+                    sr = ep_res.get("strict_replay") or {}
+                    last_sr = sr
+                    last_path = res_p
+                    if (
+                        sr.get("strict_replay_passed") is True
+                        and sr.get("final_success") is True
+                        and sr.get("max_abs_diff") == 0.0
+                    ):
+                        passed_any = True
+                        break
+                if not passed_any:
+                    raise ValueError(
+                        f"Episode {ep_resolved} failed Strict Replay gate in {last_path}: {last_sr}"
+                    )
 
             uid_prefix = f"sd{round_idx}" if is_self_succ else f"r{round_idx}"
             records.append(
@@ -137,6 +341,7 @@ def discover_clean_bank_records(
                     "source_id": ep_resolved.name,
                     "task": task,
                     "seed": seed,
+                    "split": env_split,
                     "is_cotrain": bool(is_self_succ),
                     "bank_episode_dir": str(ep_resolved),
                     "trajectory_npz": str(traj_path),
@@ -230,10 +435,20 @@ def _read_materialized_episode_npz(job: dict[str, Any]) -> dict[str, Any]:
                 "left_wrist_0_rgb": data["left_wrist_0_rgb"].copy(),
                 "right_wrist_0_rgb": data["right_wrist_0_rgb"].copy(),
             }
+        npz_meta = read_npz_identity_metadata(data, str(job.get("episode_uid") or npz_path.stem))
+        task_key, resolved_split, resolved_seed = resolve_verified_episode_identity(
+            job,
+            summary_obj=sum_dict,
+            npz_meta=npz_meta,
+            require_explicit_split=True,
+            require_seed=True,
+            require_task=True,
+        )
         out: dict[str, Any] = {
             "episode_uid": str(job.get("episode_uid") or job.get("branch_id") or npz_path.stem),
-            "task": str(job["task"]).strip().lower(),
-            "seed": int(job.get("seed", -1)),
+            "task": task_key,
+            "seed": resolved_seed,
+            "split": resolved_split,
             "is_cotrain": bool(job["is_cotrain"]),
             "episode_weight": float(job.get("episode_weight", 1.0)),
             "npz_path": str(npz_path),
@@ -285,6 +500,7 @@ class AutoDaggerSFTDataset:
         cfg: SFTConfig,
         prune_zero_weight_frames: bool = True,
         compress_rgb_in_ram: bool | None = None,
+        require_verified_identity: bool = False,
     ) -> None:
         self.cfg = cfg
         if compress_rgb_in_ram is None:
@@ -334,27 +550,22 @@ class AutoDaggerSFTDataset:
         hasher = hashlib.sha256()
         for h_k, h_sha in sorted(self.hook_sha256s.items()):
             hasher.update(f"hook:{h_k}:{h_sha};".encode())
+        verified_keys_list: list[tuple[str, str, int]] = []
+        verified_task_counts: dict[str, int] = {}
         for raw_ep in episodes:
             is_cotrain = bool(raw_ep.get("is_cotrain", False))
-            task_key = str(raw_ep["task"]).strip().lower()
-            seed_val = int(raw_ep.get("seed", -1))
             raw_summary = raw_ep.get("summary_dict") or {}
-            ep_split = str(raw_ep.get("split") or raw_summary.get("split") or "pretrain").strip().lower()
-
-            if ep_split == "target":
-                raise ValueError(
-                    f"Seed firewall violation: split='target' OOD data is forbidden in SFT datasets "
-                    f"(task={task_key!r}, seed={seed_val}, is_cotrain={is_cotrain})"
-                )
-            if not is_cotrain and seed_val >= 0:
+            task_key, ep_split, seed_val = resolve_verified_episode_identity(
+                raw_ep,
+                summary_obj=raw_summary if isinstance(raw_summary, Mapping) else None,
+                require_explicit_split=bool(require_verified_identity),
+                require_seed=bool(require_verified_identity),
+                require_task=True,
+            )
+            if seed_val >= 0:
                 assert_seed_in_split(seed_val, "train_dev", env_split=ep_split)
-            elif is_cotrain and seed_val >= 0:
-                if cfg.data_mode != "cotrain_only":
-                    assert_seed_in_split(seed_val, "train_dev", env_split=ep_split)
-                elif 200 <= seed_val <= 249:
-                    raise ValueError(
-                        f"Seed firewall violation: Hidden-Final seed {seed_val} is forbidden in anchor/co-train datasets"
-                    )
+                verified_keys_list.append((task_key, ep_split, seed_val))
+            verified_task_counts[task_key] = verified_task_counts.get(task_key, 0) + 1
 
             raw_actions = np.asarray(raw_ep["raw_policy_actions"], dtype=np.float32)
             norm_state = np.asarray(raw_ep["norm_state"], dtype=np.float32)
@@ -492,6 +703,8 @@ class AutoDaggerSFTDataset:
                     target_acc.setdefault(task_key, []).append((ep_idx, s_idx, w))
 
         self.dataset_sha256 = hasher.hexdigest()
+        self.verified_episode_keys: list[tuple[str, str, int]] = sorted(set(verified_keys_list))
+        self.verified_task_counts: dict[str, int] = dict(sorted(verified_task_counts.items()))
 
         for t_key, items in sorted(rescue_Accumulator.items()):
             w_arr = np.asarray([x[2] for x in items], dtype=np.float64)
@@ -792,16 +1005,41 @@ def load_autodagger_sft_dataset(
     max_workers: int = 6,
 ) -> AutoDaggerSFTDataset:
     """Load materialized rescue `.npz`s + `Co-Train` `.npz`s from disk and apply nested subsetting."""
+    def _load_summary_opt(rec_obj: Mapping[str, Any]) -> Mapping[str, Any] | None:
+        s_d = rec_obj.get("summary_dict")
+        if s_d is None and rec_obj.get("summary_json") and Path(str(rec_obj["summary_json"])).is_file():
+            s_d = json.loads(Path(str(rec_obj["summary_json"])).read_text(encoding="utf-8"))
+        return s_d if isinstance(s_d, Mapping) else None
+
+    def _resolve_verified_task_for_filter(
+        rec_obj: Mapping[str, Any],
+        sum_obj: Mapping[str, Any] | None = None,
+    ) -> str:
+        npz_meta: dict[str, Any] | None = None
+        npz_raw = rec_obj.get("npz_path")
+        if npz_raw and Path(str(npz_raw)).is_file():
+            with np.load(Path(str(npz_raw)), allow_pickle=False) as d_peek:
+                npz_meta = read_npz_identity_metadata(d_peek, str(rec_obj.get("episode_uid") or Path(str(npz_raw)).stem))
+        t_k, _, _ = resolve_verified_episode_identity(
+            rec_obj,
+            summary_obj=sum_obj,
+            npz_meta=npz_meta,
+            require_explicit_split=False,
+            require_seed=False,
+            require_task=True,
+        )
+        return t_k
+
     filtered_rescue: list[Mapping[str, Any]] = list(rescue_records)
     inc_set = {str(t).strip().lower() for t in cfg.rescue_tasks_include if str(t).strip()}
     exc_set = {str(t).strip().lower() for t in cfg.rescue_tasks_exclude if str(t).strip()}
     if inc_set or exc_set:
-        filtered_rescue = [
-            rec
-            for rec in filtered_rescue
-            if (not inc_set or str(rec.get("task", "")).strip().lower() in inc_set)
-            and (str(rec.get("task", "")).strip().lower() not in exc_set)
-        ]
+        kept_rescue: list[Mapping[str, Any]] = []
+        for rec in filtered_rescue:
+            r_tk = _resolve_verified_task_for_filter(rec, _load_summary_opt(rec))
+            if (not inc_set or r_tk in inc_set) and (r_tk not in exc_set):
+                kept_rescue.append(rec)
+        filtered_rescue = kept_rescue
         print(
             f"[AutoDaggerSFTDataset] rescue_task_filter kept {len(filtered_rescue)}/{len(rescue_records)} "
             f"episodes (include={sorted(inc_set)}, exclude={sorted(exc_set)})",
@@ -816,15 +1054,25 @@ def load_autodagger_sft_dataset(
     jobs: list[dict[str, Any]] = []
 
     for rec in selected_rescue:
-        summary_dict = rec.get("summary_dict")
-        if summary_dict is None and rec.get("summary_json") and Path(str(rec["summary_json"])).is_file():
-            summary_dict = json.loads(Path(str(rec["summary_json"])).read_text(encoding="utf-8"))
+        summary_dict = _load_summary_opt(rec)
+        # Pre-check index/summary consistency; full non-empty `(task, split, seed)` is enforced after reading NPZ metadata
+        rec_task, _, rec_seed = resolve_verified_episode_identity(
+            rec,
+            summary_obj=summary_dict,
+            require_explicit_split=False,
+            require_seed=False,
+            require_task=False,
+        )
+        raw_rec_split = rec.get("split") or (summary_dict.get("split") if isinstance(summary_dict, Mapping) else None)
         jobs.append(
             {
                 "episode_uid": rec.get("episode_uid") or rec.get("branch_id") or Path(str(rec["npz_path"])).stem,
+                "source_id": rec.get("source_id"),
+                "branch_id": rec.get("branch_id"),
                 "npz_path": str(rec["npz_path"]),
-                "task": str(rec["task"]).strip().lower(),
-                "seed": int(rec.get("seed", -1)),
+                "task": rec_task or None,
+                "seed": rec_seed if rec_seed >= 0 else None,
+                "split": raw_rec_split,
                 "is_cotrain": False,
                 "episode_weight": float(rec.get("episode_weight", 1.0)),
                 "summary_dict": summary_dict,
@@ -835,17 +1083,31 @@ def load_autodagger_sft_dataset(
 
     if extra_cotrain_records:
         for crec in extra_cotrain_records:
-            tk = str(crec["task"]).strip().lower()
-            if norm_filter is not None and tk not in norm_filter:
-                continue
+            csum = _load_summary_opt(crec)
+            if norm_filter is not None:
+                c_tk = _resolve_verified_task_for_filter(crec, csum)
+                if c_tk not in norm_filter:
+                    continue
+            ctk, _, crec_seed = resolve_verified_episode_identity(
+                crec,
+                summary_obj=csum,
+                require_explicit_split=False,
+                require_seed=False,
+                require_task=False,
+            )
+            raw_csplit = crec.get("split") or (csum.get("split") if isinstance(csum, Mapping) else None)
             jobs.append(
                 {
                     "episode_uid": crec.get("episode_uid") or Path(str(crec["npz_path"])).stem,
+                    "source_id": crec.get("source_id"),
+                    "branch_id": crec.get("branch_id"),
                     "npz_path": str(crec["npz_path"]),
-                    "task": tk,
-                    "seed": int(crec.get("seed", -1)),
+                    "task": ctk or None,
+                    "seed": crec_seed if crec_seed >= 0 else None,
+                    "split": raw_csplit,
                     "is_cotrain": True,
                     "episode_weight": float(crec.get("episode_weight", 1.0)),
+                    "summary_dict": csum,
                 }
             )
 
@@ -855,46 +1117,67 @@ def load_autodagger_sft_dataset(
         ct0_index = c_root / "cotrain_t0" / "index.json"
         if ct0_index.is_file():
             for cm in json.loads(ct0_index.read_text(encoding="utf-8")):
-                tk = str(cm["task"]).strip().lower()
-                if norm_filter is not None and tk not in norm_filter:
+                if not bool(cm.get("success", False)):
                     continue
-                if bool(cm.get("success", False)):
-                    cot_jobs.append(
-                        {
-                            "episode_uid": str(cm.get("branch_id", "cotrain_t0")),
-                            "npz_path": str(cm["npz_path"]),
-                            "task": tk,
-                            "seed": -1,
-                            "is_cotrain": True,
-                            "episode_weight": 1.0,
-                        }
-                    )
+                cm_sum = _load_summary_opt(cm)
+                if norm_filter is not None:
+                    cm_tk = _resolve_verified_task_for_filter(cm, cm_sum)
+                    if cm_tk not in norm_filter:
+                        continue
+                ctk, _, c_seed = resolve_verified_episode_identity(
+                    cm, summary_obj=cm_sum, require_explicit_split=False, require_seed=False, require_task=False
+                )
+                cot_jobs.append(
+                    {
+                        "episode_uid": str(cm.get("branch_id", "cotrain_t0")),
+                        "source_id": cm.get("source_id"),
+                        "branch_id": cm.get("branch_id"),
+                        "npz_path": str(cm["npz_path"]),
+                        "task": ctk or None,
+                        "seed": c_seed if c_seed >= 0 else None,
+                        "split": cm.get("split") or (cm_sum.get("split") if isinstance(cm_sum, Mapping) else None),
+                        "is_cotrain": True,
+                        "episode_weight": 1.0,
+                        "summary_dict": cm_sum,
+                    }
+                )
 
         rc40_index = c_root / "cotrain_robocasa_pretrain40" / "index.json"
         rem_needed = max(0, int(cfg.cotrain_count) - len(cot_jobs))
         if rem_needed > 0 and rc40_index.is_file():
             rc_meta = json.loads(rc40_index.read_text(encoding="utf-8"))
-            rc_tasks = sorted(
-                {
-                    str(x["task"]).strip().lower()
-                    for x in rc_meta
-                    if norm_filter is None or str(x["task"]).strip().lower() in norm_filter
-                }
-            )
+            rc_resolved: list[tuple[str, Mapping[str, Any], Mapping[str, Any] | None]] = []
+            for x in rc_meta:
+                x_sum = _load_summary_opt(x)
+                x_tk = (
+                    _resolve_verified_task_for_filter(x, x_sum)
+                    if norm_filter is not None
+                    else str(x.get("task") or "").strip().lower()
+                )
+                if norm_filter is None or x_tk in norm_filter:
+                    rc_resolved.append((x_tk, x, x_sum))
+            rc_tasks = sorted({tk for tk, _, _ in rc_resolved})
             per_task = max(1, rem_needed // max(1, len(rc_tasks))) if norm_filter is None else rem_needed
             for tk in rc_tasks:
-                t_items = [x for x in rc_meta if str(x["task"]).strip().lower() == tk][:per_task]
-                for cm in t_items:
+                t_items = [(x, x_sum) for x_tk, x, x_sum in rc_resolved if x_tk == tk][:per_task]
+                for cm, cm_sum in t_items:
                     if len(cot_jobs) >= int(cfg.cotrain_count):
                         break
+                    ctk, _, c_seed = resolve_verified_episode_identity(
+                        cm, summary_obj=cm_sum, require_explicit_split=False, require_seed=False, require_task=False
+                    )
                     cot_jobs.append(
                         {
                             "episode_uid": str(cm.get("branch_id", "cotrain_rc40")),
+                            "source_id": cm.get("source_id"),
+                            "branch_id": cm.get("branch_id"),
                             "npz_path": str(cm["npz_path"]),
-                            "task": tk,
-                            "seed": -1,
+                            "task": ctk or None,
+                            "seed": c_seed if c_seed >= 0 else None,
+                            "split": cm.get("split") or (cm_sum.get("split") if isinstance(cm_sum, Mapping) else None),
                             "is_cotrain": True,
                             "episode_weight": 1.0,
+                            "summary_dict": cm_sum,
                         }
                     )
 
@@ -930,6 +1213,11 @@ def load_autodagger_sft_dataset(
                 if (start // chunk_sz) % 4 == 3:
                     gc.collect()
 
-    ds = AutoDaggerSFTDataset(episodes=_iter_loaded_episodes(), norm_stats=norm_stats, cfg=cfg)
+    ds = AutoDaggerSFTDataset(
+        episodes=_iter_loaded_episodes(),
+        norm_stats=norm_stats,
+        cfg=cfg,
+        require_verified_identity=True,
+    )
     gc.collect()
     return ds

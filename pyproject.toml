@@ -26,7 +26,7 @@ Paper = "https://arxiv.org/abs/2612.13474"
 
 [project.optional-dependencies]
 sim = ["mujoco>=3.2,<4"]
-student = ["websockets>=14,<16", "msgpack>=1,<2", "openpi-client==0.1.2"]
+student = ["websockets>=15.0.1,<16", "msgpack>=1,<2", "openpi-client==0.1.2"]
 callhead = ["torch>=2.1"]
 dev = ["pytest>=8,<10", "ruff>=0.9"]
 

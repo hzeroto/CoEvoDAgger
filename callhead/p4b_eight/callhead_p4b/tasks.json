@@ -1,0 +1,112 @@
+{
+ "cbl": {
+  "budget_B": {
+   "0:GRASP": 576,
+   "0:LIFT": 384,
+   "0:PLACE": null
+  },
+  "reserve_R": {
+   "0:GRASP": 201,
+   "0:LIFT": 155,
+   "0:PLACE": 0
+  },
+  "H": 900
+ },
+ "tom": {
+  "budget_B": {
+   "0:PRESS": null
+  },
+  "reserve_R": {
+   "0:PRESS": 0
+  },
+  "H": 450
+ },
+ "tos": {
+  "budget_B": {
+   "0:GRASP": 912,
+   "0:ROTATE": null
+  },
+  "reserve_R": {
+   "0:GRASP": 2,
+   "0:ROTATE": 0
+  },
+  "H": 750
+ },
+ "csm": {
+  "budget_B": {
+   "0:GRASP": 352,
+   "0:LIFT": 288,
+   "0:PLACE": null
+  },
+  "reserve_R": {
+   "0:GRASP": 119,
+   "0:LIFT": 46,
+   "0:PLACE": 0
+  },
+  "H": 600
+ },
+ "snack": {
+  "budget_B": {
+   "0:GRASP": 1680,
+   "0:LIFT": 464,
+   "0:PLACE": 656,
+   "1:GRASP": 560,
+   "1:PULL": null
+  },
+  "reserve_R": {
+   "0:GRASP": 459,
+   "0:LIFT": 412,
+   "0:PLACE": 241,
+   "1:GRASP": 31,
+   "1:PULL": 0
+  },
+  "H": 1950
+ },
+ "heatmug": {
+  "budget_B": {
+   "0:GRASP": 544,
+   "0:LIFT": 256,
+   "0:PLACE": 1328,
+   "1:GRASP": 832,
+   "1:SWING": null
+  },
+  "reserve_R": {
+   "0:GRASP": 1009,
+   "0:LIFT": 963,
+   "0:PLACE": 452,
+   "1:GRASP": 119,
+   "1:SWING": 0
+  },
+  "H": 1800
+ },
+ "adjheat": {
+  "budget_B": {
+   "0:GRASP": 1232,
+   "0:LIFT": 272,
+   "0:PLACE": 496,
+   "1:GRASP": 1648,
+   "1:ROTATE": null
+  },
+  "reserve_R": {
+   "0:GRASP": 551,
+   "0:LIFT": 502,
+   "0:PLACE": 321,
+   "1:GRASP": 22,
+   "1:ROTATE": 0
+  },
+  "H": 2250
+ },
+ "ppdc": {
+  "budget_B": {
+   "0:GRASP": 768,
+   "0:LIFT": 368,
+   "0:PLACE": null
+  },
+  "reserve_R": {
+   "0:GRASP": 88,
+   "0:LIFT": 61,
+   "0:PLACE": 0
+  },
+  "H": 750
+ }
+}

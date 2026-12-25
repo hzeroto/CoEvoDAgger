@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import multiprocessing as mp
 import os
 import subprocess
@@ -32,6 +33,39 @@ def _atomic_write_json(path: Path, payload: Any) -> None:
     tmp = path.with_name(f".{path.stem}.tmp_{os.getpid()}_{time.monotonic_ns()}.json")
     tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
+
+
+def compute_base_ckpt_fingerprint(ckpt_dir: str | Path) -> str:
+    """Compute a deterministic fingerprint binding eval caches to the base checkpoint directory and weights."""
+    p = Path(ckpt_dir)
+    resolved = str(p.resolve()) if p.exists() else str(p)
+    h = hashlib.sha256()
+    h.update(f"ckpt_dir:{resolved}\n".encode())
+    if p.is_dir():
+        entries: list[Path] = []
+        for sub in sorted(p.rglob("*")):
+            if sub.is_file():
+                entries.append(sub)
+        for fp in entries:
+            rel = str(fp.relative_to(p))
+            st = fp.stat()
+            h.update(f"file:{rel}|size:{st.st_size}|mtime_ns:{st.st_mtime_ns}\n".encode())
+            # Hash small metadata/stats files in full and larger weight shards via head+tail samples.
+            if st.st_size <= 2 * 1024 * 1024:
+                with fp.open("rb") as fh:
+                    h.update(fh.read())
+            else:
+                with fp.open("rb") as fh:
+                    h.update(fh.read(65536))
+                    fh.seek(max(0, st.st_size - 65536))
+                    h.update(fh.read(65536))
+    elif p.is_file():
+        st = p.stat()
+        h.update(f"single_file|size:{st.st_size}|mtime_ns:{st.st_mtime_ns}\n".encode())
+        with p.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(8 * 1024 * 1024), b""):
+                h.update(chunk)
+    return h.hexdigest()
 
 
 def compute_model_delta_sha256(delta_npz: str | Path) -> str:
@@ -73,26 +107,66 @@ def parse_gpu_slots(raw: str | None) -> tuple[tuple[int, int], ...]:
     return tuple(out)
 
 
-def is_valid_cached_rollout(cached: Mapping[str, Any], job: Mapping[str, Any]) -> bool:
-    """Return True iff cached rollout JSON matches current model SHA-256, `max_steps`, official horizon, and `noise_seed`."""
-    expected_sha = str(job.get("model_sha256", "")).strip()
-    if expected_sha and str(cached.get("model_sha256", "")).strip() != expected_sha:
-        return False
-    job_max = int(job.get("max_steps", DEFAULT_MAX_T0_STEPS))
-    cached_req = int(cached.get("requested_max_steps", cached.get("max_steps", -1)))
-    if cached_req != job_max:
-        return False
-    if job_max <= 0:
-        task_name = str(job.get("task") or cached.get("task") or "").strip()
-        if task_name:
-            from ..core.sim_io import resolve_official_task_horizon
+def _parse_exact_cache_int(val: Any) -> int | None:
+    """Parse an exact integer from cached JSON without truncating non-integer floats or accepting booleans."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, float):
+        if not math.isfinite(val) or not val.is_integer():
+            return None
+        return int(val)
+    if isinstance(val, str):
+        s = val.strip()
+        if s and (s.isdigit() or (s.startswith("-") and s[1:].isdigit())):
+            return int(s)
+    return None
 
-            expected_h = resolve_official_task_horizon(task_name)
-            if int(cached.get("max_steps", -1)) != expected_h:
-                return False
-    if int(cached.get("noise_seed", -1)) != int(job.get("noise_seed", -2)):
+
+def is_valid_cached_rollout(cached: Mapping[str, Any], job: Mapping[str, Any]) -> bool:
+    """Return True iff cached rollout JSON matches model SHA-256, base ckpt fingerprint, episode identity, success protocol, horizon, and noise_seed."""
+    if not isinstance(cached, Mapping) or not isinstance(job, Mapping):
         return False
-    return True
+    try:
+        expected_sha = str(job.get("model_sha256", "")).strip()
+        if expected_sha and str(cached.get("model_sha256", "")).strip() != expected_sha:
+            return False
+        expected_base = str(job.get("base_ckpt_sha256", "")).strip()
+        if expected_base and str(cached.get("base_ckpt_sha256", "")).strip() != expected_base:
+            return False
+        expected_settled = job.get("settled_success_steps")
+        if expected_settled is not None:
+            c_settled = _parse_exact_cache_int(cached.get("settled_success_steps"))
+            if c_settled is None or c_settled != int(expected_settled):
+                return False
+        for id_key in ("job_id", "kind", "task", "split", "fork_id"):
+            if job.get(id_key) is not None and str(job[id_key]).strip():
+                if str(cached.get(id_key, "")).strip().lower() != str(job[id_key]).strip().lower():
+                    return False
+        if job.get("seed") is not None:
+            c_seed = _parse_exact_cache_int(cached.get("seed"))
+            if c_seed is None or c_seed != int(job["seed"]):
+                return False
+        job_max = int(job.get("max_steps", DEFAULT_MAX_T0_STEPS))
+        c_req = _parse_exact_cache_int(cached.get("requested_max_steps", cached.get("max_steps")))
+        if c_req is None or c_req != job_max:
+            return False
+        if job_max <= 0:
+            task_name = str(job.get("task") or cached.get("task") or "").strip()
+            if task_name:
+                from ..core.sim_io import resolve_official_task_horizon
+
+                expected_h = resolve_official_task_horizon(task_name)
+                c_max = _parse_exact_cache_int(cached.get("max_steps"))
+                if c_max is None or c_max != expected_h:
+                    return False
+        c_noise = _parse_exact_cache_int(cached.get("noise_seed"))
+        if c_noise is None or c_noise != int(job.get("noise_seed", -2)):
+            return False
+        return True
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def build_same_seed_rollout_templates(
@@ -375,7 +449,7 @@ def _eval_one_rollout_job(job: dict[str, Any]) -> dict[str, Any]:
             else:
                 consec_succ = 0
 
-        final_success = bool(consec_succ >= SETTLED_SUCCESS_STEPS or backend.verify())
+        final_success = bool(consec_succ >= SETTLED_SUCCESS_STEPS)
         rec = {
             "job_id": str(job["job_id"]),
             "kind": str(job["kind"]),
@@ -387,6 +461,8 @@ def _eval_one_rollout_job(job: dict[str, Any]) -> dict[str, Any]:
             "requested_max_steps": requested_max_steps,
             "max_steps": max_steps,
             "model_sha256": str(job.get("model_sha256", "")),
+            "base_ckpt_sha256": str(job.get("base_ckpt_sha256", "")),
+            "settled_success_steps": int(SETTLED_SUCCESS_STEPS),
             "steps_run": steps_run,
             "inference_calls": calls,
             "any_step_success": any_succ,
@@ -411,6 +487,7 @@ def _bind_jobs(
     port: int,
     fixed_egl_gpu: int,
     model_sha256: str,
+    base_ckpt_sha256: str = "",
 ) -> list[dict[str, Any]]:
     out_dir.mkdir(parents=True, exist_ok=True)
     return [
@@ -419,6 +496,8 @@ def _bind_jobs(
             "port": int(port),
             "egl_device_id": int(fixed_egl_gpu),
             "model_sha256": str(model_sha256),
+            "base_ckpt_sha256": str(base_ckpt_sha256),
+            "settled_success_steps": int(SETTLED_SUCCESS_STEPS),
             "out_json": str(out_dir / f"{t['job_id']}.json"),
         }
         for t in templates
@@ -473,6 +552,7 @@ def evaluate_models_parallel(
     """Evaluate models concurrently across up to `len(server_slots)` OpenPI servers across GPUs."""
     slots = list(server_slots)
     out_map: dict[str, list[dict[str, Any]]] = {}
+    base_ckpt_sha = compute_base_ckpt_fingerprint(ckpt_dir)
 
     def _run_one(
         m_spec: Mapping[str, Any],
@@ -493,6 +573,7 @@ def evaluate_models_parallel(
             port=port,
             fixed_egl_gpu=gpu_id,
             model_sha256=m_sha,
+            base_ckpt_sha256=base_ckpt_sha,
         )
         pending, _ = _partition_cached_jobs(pre_jobs)
         if pending:
@@ -513,6 +594,7 @@ def evaluate_models_parallel(
                     port=active_p,
                     fixed_egl_gpu=gpu_id,
                     model_sha256=m_sha,
+                    base_ckpt_sha256=base_ckpt_sha,
                 )
                 recs = _run_rollout_pool(f"{Path(eval_root).name}:{m_name}{log_suffix}", jobs, workers=workers_per_server)
         else:
@@ -530,6 +612,7 @@ def evaluate_models_parallel(
             port=slots[0][1],
             fixed_egl_gpu=slots[0][0],
             model_sha256=m_sha,
+            base_ckpt_sha256=base_ckpt_sha,
         )
         pending, _ = _partition_cached_jobs(probe_jobs)
         if pending:

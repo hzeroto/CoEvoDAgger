@@ -1,0 +1,38 @@
+{
+  "vis": "mean",
+  "theta": 0.95,
+  "n": 1,
+  "disabled_rules": {
+    "adjheat": [
+      "R-drop",
+      "knocked-down",
+      "wrong-placement"
+    ],
+    "heatmug": [
+      "R-fall",
+      "R-release-far",
+      "wrong-placement"
+    ],
+    "ppdc": [
+      "R-drop",
+      "R-fall",
+      "R-release-far",
+      "knocked-down",
+      "wrong-placement"
+    ],
+    "snack": [
+      "R-drop",
+      "R-fall",
+      "R-release-far",
+      "knocked-down",
+      "wrong-placement"
+    ]
+  },
+  "adjustheat_guard": {
+    "pan_distance": 0.2,
+    "far_steps": 16,
+    "free_steps": 128,
+    "knob_stall_steps": null,
+    "require_touch": true
+  }
+}

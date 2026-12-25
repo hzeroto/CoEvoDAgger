@@ -2551,7 +2551,7 @@ def _extract_coach_effective_tokens(agent_report: dict[str, Any] | None) -> int:
         cached_tok = int(tot.get("cachedInputTokens") or tot.get("cached_input_tokens") or 0)
         out_tok = int(tot.get("outputTokens") or tot.get("output_tokens") or tot.get("completion_tokens") or 0)
         uncached = max(0, in_tok - cached_tok)
-        return int(round(uncached + 0.1 * cached_tok + 4.0 * out_tok))
+        return int(round(uncached + 0.1 * cached_tok + 3.0 * out_tok))
     return 0
 
 

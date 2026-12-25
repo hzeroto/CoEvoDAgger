@@ -27,7 +27,11 @@ from typing import Any
 import numpy as np
 
 from .config import PROMPT_MAX_TOKENS, RAW_ACTION_DIM, STATE_PAD_DIM, assert_seed_in_split
-from .dataset import discover_clean_bank_records
+from .dataset import (
+    discover_clean_bank_records,
+    read_npz_identity_metadata,
+    resolve_verified_episode_identity,
+)
 from .sanitizer import canonicalize_native_action_12d, reconstruct_step_segments
 
 DEFAULT_CKPT_DIR = Path(
@@ -185,6 +189,13 @@ def replay_raw_one_episode(job: dict[str, Any]) -> dict[str, Any]:
 
     raw_npz.parent.mkdir(parents=True, exist_ok=True)
     tmp_raw = raw_npz.with_name(f".{raw_npz.stem}.tmp_{os.getpid()}.npz")
+    raw_extra: dict[str, Any] = {}
+    if job.get("task"):
+        raw_extra["task"] = np.asarray([str(job["task"])])
+    if job.get("split"):
+        raw_extra["split"] = np.asarray([str(job["split"]).strip().lower()])
+    if job.get("seed") is not None:
+        raw_extra["seed"] = np.int64(int(job["seed"]))
     np.savez_compressed(
         tmp_raw,
         obs_image=np.stack(obs_img_list, axis=0),
@@ -197,6 +208,7 @@ def replay_raw_one_episode(job: dict[str, Any]) -> dict[str, Any]:
         s0_step=np.int32(prov.s0_step),
         call_steps=np.asarray(prov.call_steps, dtype=np.int32),
         handback_steps=np.asarray(prov.handback_steps, dtype=np.int32),
+        **raw_extra,
     )
     tmp_raw.replace(raw_npz)
     return {"episode_uid": job["episode_uid"], "raw_npz": str(raw_npz), "steps": t_total, "reused": False}
@@ -211,14 +223,30 @@ def tokenize_raw_one_episode(
     out_npz = Path(job["out_npz"])
     raw_npz = Path(job["raw_npz"])
 
+    summary_path = Path(job["summary_json"])
+    summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
+    ep_label = str(job.get("episode_uid") or out_npz.stem)
+
     if out_npz.is_file() and not bool(job.get("overwrite", False)):
-        summary = json.loads(Path(job["summary_json"]).read_text(encoding="utf-8"))
+        with np.load(out_npz, allow_pickle=False) as existing_npz:
+            existing_meta = read_npz_identity_metadata(existing_npz, ep_label)
+        ep_task, ep_split, ep_seed = resolve_verified_episode_identity(
+            job,
+            summary_obj=summary,
+            npz_meta=existing_meta,
+            require_explicit_split=True,
+            require_seed=True,
+            require_task=True,
+        )
+        assert_seed_in_split(ep_seed, "train_dev", env_split=ep_split)
+        task_display = str(job.get("task") or summary.get("task") or ep_task)
         return {
             "episode_uid": job["episode_uid"],
             "round_index": int(job["round_index"]),
             "source_id": job["source_id"],
-            "task": job["task"],
-            "seed": int(job["seed"]),
+            "task": task_display,
+            "seed": ep_seed,
+            "split": ep_split,
             "is_cotrain": bool(job.get("is_cotrain", False)),
             "npz_path": str(out_npz),
             "summary_json": str(job["summary_json"]),
@@ -230,6 +258,17 @@ def tokenize_raw_one_episode(
 
     step_transform = step_transform_override or _get_openpi_step_transform(Path(job["ckpt_dir"]))
     with np.load(raw_npz, allow_pickle=False) as raw_data:
+        raw_meta = read_npz_identity_metadata(raw_data, ep_label)
+        ep_task, ep_split, ep_seed = resolve_verified_episode_identity(
+            job,
+            summary_obj=summary,
+            npz_meta=raw_meta,
+            require_explicit_split=True,
+            require_seed=True,
+            require_task=True,
+        )
+        assert_seed_in_split(ep_seed, "train_dev", env_split=ep_split)
+        task_display = str(job.get("task") or summary.get("task") or ep_task)
         obs_img = raw_data["obs_image"]
         obs_wrist = raw_data["obs_wrist_image"]
         obs_right = raw_data["obs_right_image"]
@@ -280,6 +319,9 @@ def tokenize_raw_one_episode(
         s0_step=np.int32(s0_step),
         call_steps=call_steps,
         handback_steps=handback_steps,
+        task=np.asarray([task_display]),
+        split=np.asarray([ep_split]),
+        seed=np.int64(ep_seed),
     )
     tmp_npz.replace(out_npz)
 
@@ -290,8 +332,9 @@ def tokenize_raw_one_episode(
         "episode_uid": job["episode_uid"],
         "round_index": int(job["round_index"]),
         "source_id": job["source_id"],
-        "task": job["task"],
-        "seed": int(job["seed"]),
+        "task": task_display,
+        "seed": ep_seed,
+        "split": ep_split,
         "is_cotrain": bool(job.get("is_cotrain", False)),
         "npz_path": str(out_npz),
         "summary_json": str(job["summary_json"]),

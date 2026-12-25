@@ -607,6 +607,7 @@ def test_two_stage_raw_replay_to_openpi_cache_handoff(tmp_path: Path) -> None:
             {
                 "task": "TurnOffStove",
                 "seed": 1,
+                "split": "pretrain",
                 "s0_step": 10,
                 "student_prefix_steps": 10,
                 "teacher_trunk_steps": 14,

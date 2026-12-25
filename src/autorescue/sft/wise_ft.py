@@ -336,8 +336,12 @@ def synthesize_wise_ft_sweep(
     alpha_lora: float | None = None,
     alpha_act: float | None = None,
     alpha_img: float | None = None,
+    forbidden_training_keys: set[tuple[str, str, int]] | None = None,
 ) -> dict[str, Any]:
     """Evaluate offline prior Flow-Loss across `alphas`, select `alpha*`, and write bridged `.npz` deltas."""
+    from .nsp import validate_heldout_anchor_records
+
+    validate_heldout_anchor_records(heldout_anchor_records, forbidden_keys=forbidden_training_keys)
     os.environ.setdefault("OPENPI_DATA_HOME", DEFAULT_OPENPI_DATA_HOME)
     os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
     import flax.nnx as nnx
@@ -392,10 +396,15 @@ def synthesize_wise_ft_sweep(
             data_mode="cotrain_only",
             cotrain_count=0,
             batch_size=int(anchor_batch_size),
+            grad_accum_steps=1,
             compact_stationary=False,
         ),
         extra_cotrain_records=list(heldout_anchor_records),
     )
+    if forbidden_training_keys:
+        from .dataset import assert_disjoint_dataset_keys
+
+        assert_disjoint_dataset_keys(forbidden_training_keys, heldout_ds.verified_episode_keys)
 
     non_cpu = [d for d in jax.devices() if d.platform != "cpu"]
     eval_dev = non_cpu[0] if non_cpu else cpu_dev

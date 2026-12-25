@@ -483,13 +483,18 @@ def build_shd_episode_tensors(
         0.0,
     ).astype(np.float32)
 
-    # Identify non-boundary abrupt continuous 6D arm reversals on continuous timeline
-    # BEFORE applying any teacher z-clamping so jump gating sees raw reversal magnitudes.
+    # Identify abrupt continuous 6D arm reversals on the continuous timeline BEFORE
+    # applying any teacher z-clamping so jump gating sees raw reversal magnitudes.
+    # Default (`truncate_at_controller_switches=False`, matching paper experiments): protect
+    # handover neighborhoods so action chunks learn smooth cross-handover transitions while
+    # truncating non-boundary reversals. When `truncate_at_controller_switches=True`, also
+    # truncate action chunks strictly at every controller switch transition.
     is_jump_orig = np.zeros((t_orig,), dtype=np.bool_)
     if (not is_cotrain) and t_orig >= 2:
         protected_neighborhood: set[int] = set()
-        for b_step in protected_boundaries:
-            protected_neighborhood.update((b_step - 1, b_step, b_step + 1))
+        if not bool(cfg.truncate_at_controller_switches):
+            for b_step in protected_boundaries:
+                protected_neighborhood.update((b_step - 1, b_step, b_step + 1))
 
         raw_arm_diff = np.max(np.abs(np.diff(raw_acts[:, CONTINUOUS_ARM_DIMS], axis=0)), axis=1)
         norm_arm_diff = np.max(np.abs(np.diff(norm_act12_orig[:, CONTINUOUS_ARM_DIMS], axis=0)), axis=1)
@@ -500,6 +505,11 @@ def build_shd_episode_tensors(
             t_cur = int(t_prev) + 1
             if t_cur not in protected_neighborhood:
                 is_jump_orig[t_cur] = True
+
+        if bool(cfg.truncate_at_controller_switches):
+            for t_cur in range(1, t_orig):
+                if segs_orig[t_cur] != segs_orig[t_cur - 1]:
+                    is_jump_orig[t_cur] = True
 
     z_cap = cfg.effective_teacher_max_abs_z
     if (not is_cotrain) and z_cap is not None:

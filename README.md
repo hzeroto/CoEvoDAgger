@@ -6,16 +6,16 @@
 
 CoEvoDAgger trains a robot policy from its own rollouts in RoboCasa365. When the student gets stuck, a teacher explores alternative actions from saved simulator states and can hand control back to the student. The teacher learns reusable skills from successful and failed branches. The student learns from replay-verified recoveries mixed with successful rollouts of the base policy (`G0`).
 
-During collection, [CallHead](callhead/README.md) uses visual tokens, robot state, queued actions, and simulator state features to estimate failure risk. Contact and joint rules also run at each control step. During evaluation the student acts on its own, with the teacher and CallHead switched off.
+During collection, [CallHead](callhead/README.md) uses visual tokens, robot state, queued actions, and simulator state features to estimate failure risk, alongside per-step physical and stage rules. Three ensembles are bundled (`v18-grid-t95` for Round 1, strict Gold-8 `p4b-l2` for Round 2, and `b-task-v19` for the four H2 transfer tasks), together with CallHead training code (`train12.py`). During evaluation the student acts on its own, with the teacher and CallHead switched off. See [Paper Alignment & Implementation Notes](docs/PAPER_ALIGNMENT.md) for a detailed section-by-section mapping to `arXiv:2612.13474` and errata.
 
 ## Method
 
 | Paper | Component | Entry point |
 | --- | --- | --- |
-| §III-B | Failure detection | [CallHead integration](src/autorescue/nodes/call_head.py) |
+| §III-B | Failure detection | [CallHead integration](src/autorescue/nodes/call_head.py), [CallHead bundles & trainer](callhead/README.md) |
 | §III-C | Reversible search and handback | [Exploration tree](src/autorescue/core/rewind_tree.py), [recovery](src/autorescue/nodes/rescue_node.py) |
 | §III-D | Teacher skill updates | [Coach](src/autorescue/outer/wave_coach.py), [skill library](src/autorescue/outer/skill_hub.py) |
-| §III-E | Student learning | [Selective supervision](examples/hooks/selective_supervision.py), [training](src/autorescue/sft/jax_trainer.py), [WiSE-FT](src/autorescue/sft/wise_ft.py) |
+| §III-E | Student learning | [Selective supervision](examples/hooks/selective_supervision.py), [training](src/autorescue/sft/jax_trainer.py), [NSP](src/autorescue/sft/nsp.py), [WiSE-FT](src/autorescue/sft/wise_ft.py) |
 
 ## Setup
 

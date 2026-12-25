@@ -64,14 +64,21 @@ VALID_DATA_MODES: tuple[str, ...] = (
     "cotrain_only",  # Internal mode for held-out anchor loss evaluation (100% co-train / anchor batches)
 )
 
-# Canonical 3-Tier Seed Isolation Ranges (split="pretrain")
+# Canonical 3-Tier Seed Isolation Ranges (split="pretrain") & OOD Target Protocol Range (split="target")
 TRAIN_DEV_SEED_RANGE: tuple[int, int] = (0, 29)
 DEV_VAL_SEED_RANGE: tuple[int, int] = (30, 79)
 INDEP_RECOVERY_SEED_RANGE: tuple[int, int] = (80, 99)
 HIDDEN_FINAL_SEED_RANGE: tuple[int, int] = (200, 249)
+HIDDEN_FINAL_TARGET_SEED_RANGE: tuple[int, int] = (0, 49)
 
 
-def assert_seed_in_split(seed: int, split_role: str, *, env_split: str = "pretrain") -> None:
+def assert_seed_in_split(
+    seed: int,
+    split_role: str,
+    *,
+    env_split: str = "pretrain",
+    allow_extended_target_seeds: bool = False,
+) -> None:
     """Check seed membership for `train_dev`, `dev_val`, and `hidden_final`."""
     role = str(split_role).strip().lower()
     sp = str(env_split).strip().lower()
@@ -94,14 +101,21 @@ def assert_seed_in_split(seed: int, split_role: str, *, env_split: str = "pretra
             )
     elif role == "hidden_final":
         if sp == "target":
+            t_lo, t_hi = HIDDEN_FINAL_TARGET_SEED_RANGE
             if s_val < 0:
                 raise ValueError(f"Invalid negative seed {s_val} for split='target'")
+            if (not allow_extended_target_seeds) and not (t_lo <= s_val <= t_hi):
+                raise ValueError(
+                    f"Seed firewall violation: hidden_final OOD protocol restricts split='target' to "
+                    f"[{t_lo}, {t_hi}], got seed={s_val} (pass allow_extended_target_seeds=True to override)"
+                )
             return
         lo, hi = HIDDEN_FINAL_SEED_RANGE
         if sp != "pretrain" or not (lo <= s_val <= hi):
             raise ValueError(
-                f"Seed firewall violation: hidden_final requires split='target' or "
-                f"(split='pretrain', seed in [{lo}, {hi}]), got split={env_split!r}, seed={s_val}"
+                f"Seed firewall violation: hidden_final requires (split='target', seed in "
+                f"{list(HIDDEN_FINAL_TARGET_SEED_RANGE)}) or (split='pretrain', seed in [{lo}, {hi}]), "
+                f"got split={env_split!r}, seed={s_val}"
             )
     else:
         raise ValueError(f"Unknown split_role {split_role!r}; expected 'train_dev', 'dev_val', or 'hidden_final'")
@@ -140,6 +154,7 @@ class SFTConfig:
     preserve_tail_steps: int = 30
     jump_sigma_threshold: float = 3.5
     jump_raw_arm_threshold: float = 1.5
+    truncate_at_controller_switches: bool = False
 
     # Active-DoF Masking & Optional Teacher Action Clamping
     mask_teacher_base_dims: bool = True

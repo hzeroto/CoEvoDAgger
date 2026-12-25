@@ -2357,7 +2357,11 @@ def main() -> None:
         "--callhead12-op",
         type=str,
         default="v18-grid-t95",
-        help="CallHead operating point (default: v18-grid-t95 using the callhead/ bundle).",
+        help=(
+            "CallHead operating point: 'v18-grid-t95' (Round 1 12-task bundle), "
+            "'p4b-l2' (Round 2 Gold-8-only bundle, zero retention tasks), or "
+            "'b-task-v19' (H2 transfer tasks, unseen by student post-training and initial teacher library)."
+        ),
     )
     args = parser.parse_args()
 

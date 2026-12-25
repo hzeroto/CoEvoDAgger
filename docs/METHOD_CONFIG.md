@@ -28,7 +28,9 @@ Both held-out evaluations require `--allow-hidden-final`. The [walkthrough](../R
 | `--max-trials` | `16` | Maximum number of trials that start the teacher |
 | `--candidate-seeds` | `0..29` | Comma-separated list of distinct training seeds |
 | `--teacher-model` | `gpt-6.1-sol` | Teacher LLM identifier (API key via `OPENAI_API_KEY`) |
-| `--call-head-mode` | `callhead12` | Failure monitor using the bundled `callhead/` ensemble (use `sentinel` for tasks outside `callhead/`) |
+| `--call-head-mode` | `callhead12` | Failure monitor using a bundled `callhead/` ensemble (or `sentinel` for non-privileged fallback) |
+| `--callhead12-op` | `v18-grid-t95` | Operating point (not switched automatically across rounds): `v18-grid-t95` (Round 1 12-task bundle), `p4b-l2` (Round 2 strict Gold-8 bundle — pass explicitly), or `b-task-v19` (H2 4 transfer tasks — pass explicitly) |
+| `--skill-hub-dir` | `""` | Optional shared SkillHub directory (initialize with `scripts/consolidate_skills.py init`; see [Paper Alignment Notes](PAPER_ALIGNMENT.md) for H2 `M_1` provenance) |
 | `--specialist-coach` | Enabled | Enables contrastive skill and rule library updates (`--no-specialist-coach` / `--disable-wave-coach` to disable) |
 | `--recall-handoff-ctx-fraction` | `0.55` | Context handoff threshold for multi-call long-horizon episodes |
 
@@ -36,7 +38,7 @@ The paper uses **30 verified recoveries per target task per round**. That gives 
 
 Pass the eight task banks to `build-cache --bank-dirs`. In subsequent rounds, collect with the previous merged student and pass the cumulative cache indices to `train --cache-index`. Start each training run from `G0`.
 
-The [CallHead ensemble](../callhead/README.md) covers the 12 tasks above. For transfer tasks outside this set, such as `CloseFridge`, `PickPlaceCounterToCabinet`, `KettleBoiling` and `SteamInMicrowave`, use `--call-head-mode sentinel` for action dispersion and proprioceptive stall monitoring.
+The [CallHead ensembles](../callhead/README.md) cover Round 1 (`v18-grid-t95`), strict Gold-8 Round 2 (`p4b-l2`, zero retention tasks), and the four H2 transfer tasks (`b-task-v19`: `CloseFridge`, `PickPlaceCounterToCabinet`, `KettleBoiling`, `SteamInMicrowave`). Round 2 does **not** switch CallHead ensembles automatically — pass `--callhead12-op p4b-l2` explicitly for Round 2 collection, and `--callhead12-op b-task-v19` for H2 transfer collection. Use `--call-head-mode sentinel` for tasks outside these sets.
 
 ## Student supervision
 
@@ -47,7 +49,7 @@ The [CallHead ensemble](../callhead/README.md) covers the 12 tasks above. For tr
 - The final verified student continuation and short transitions after intermediate handbacks share 15%. Intermediate transitions end before `min(start + 32, end - 48)`.
 - When only one group has eligible frames, it receives the full mass. The hook normalizes each weighted episode to unit mass.
 
-The [sanitizer](../src/autorescue/sft/sanitizer.py) preserves 20 Hz timing and allows action chunks to cross handovers. It truncates chunks at abrupt arm reversals away from handovers using thresholds of 3.5 in normalized units and 1.5 in raw units. It masks mobile-base channels 7, 8, 9 and 11 on fixed-base teacher steps. All 32 channels, including zero padding, remain supervised on student, active-base and co-training steps.
+The [sanitizer](../src/autorescue/sft/sanitizer.py) preserves 20 Hz timing and by default (`truncate_at_controller_switches=False`, matching paper experiments) protects handover neighborhoods so action chunks can cross handovers while truncating abrupt arm reversals away from handovers (`norm > 3.5`, `raw > 1.5`). Pass `--truncate-at-controller-switches` to strictly truncate action chunks at every controller switch boundary as described in §III-E (see [Paper Alignment Notes](PAPER_ALIGNMENT.md)). It masks mobile-base channels 7, 8, 9 and 11 on fixed-base teacher steps. All 32 channels, including zero padding, remain supervised on student, active-base and co-training steps.
 
 ## Training
 
@@ -70,3 +72,13 @@ The CLI defaults to the multi-task schedule. The walkthrough sets the single-tas
 `soup-ckpts` averages selected checkpoints and uses a reduced QR decomposition and rank-`r` SVD projection for LoRA pairs. For the multi-task schedule, steps 1600 and 2000 are one possible pair.
 
 `wise-bridge` interpolates with `G0`. It keeps `lora_a` fixed and scales `lora_b` by 0.75. The action expert uses 0.30. The image encoder stays frozen. Pass `--alpha-lora 0.75 --alpha-act 0.30 --alpha-img 0.50` or use the [merge hook](../examples/hooks/modality_specific_wise_merge.py).
+
+For the **Null-Space Projection (NSP)** ablation in Table 2b, run `nsp-proj` on a fine-tuned checkpoint and held-out `pretrain` anchor cache:
+
+```bash
+"$AUTODAGGER_PI05_PYTHON" scripts/run_autodagger_sft.py nsp-proj \
+  --sft-npz runs/sft_round1/step_002400.npz \
+  --heldout-anchor-index runs/heldout_anchor_cache/index.json \
+  --out-dir runs/sft_round1/nsp \
+  --variants NSP_r16_g70_L75:16:0.70:0.75
+```
